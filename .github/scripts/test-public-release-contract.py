@@ -34,6 +34,14 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertNotIn('SIGNING_PASSPHRASE', validation)
         self.assertNotIn('contents: write', validation)
 
+    def test_dependabot_workflow_maintenance_does_not_publish_experimental(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        self.assertIn(
+            "Publish signed experimental APK to source PR release\n"
+            "        if: github.event_name == 'pull_request' && github.head_ref != 'ci/dependabot-unsigned-validation'",
+            build,
+        )
+
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
         publishers = [t for t in workflows if '--notes-file release-notes.md' in t or 'body_path: release-notes.md' in t]
