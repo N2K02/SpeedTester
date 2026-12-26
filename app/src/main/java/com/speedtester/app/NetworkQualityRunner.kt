@@ -246,7 +246,7 @@ object NetworkQualityRunner {
                     RealVideoProbe.run(app, network, realConfig.videoUrl, videoPreview)
                 }
                 measureStage("Gateway ICMP") {
-                    RealNetworkProbes.gateway(snapshot.gateway)
+                    RealNetworkProbes.gateway(snapshot.gateway, LocalNetworkAccess.allowed(context))
                 }
                 measureStage("ISP route") {
                     RealNetworkProbes.route()

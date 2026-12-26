@@ -42,7 +42,9 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.ContentCopy
@@ -103,7 +105,7 @@ private fun formatHistoryDate(raw: String): String {
     }
 }
 
-data class TestResult(val date: String, val download: Double, val upload: Double, val ping: Long, val jitter: Double, val server: String, val downloadAverage: Double = 0.0, val downloadPeak: Double = 0.0, val uploadAverage: Double = 0.0, val uploadPeak: Double = 0.0, val loadedPing: Long = -1L, val loadedJitter: Double = 0.0, val failedProbes: Int = 0, val probeCount: Int = 0, val networkType: String = "Unknown", val internetAvailable: Boolean = false, val wifiSignal: String = "—", val wifiQuality: String = "—", val wifiLink: String = "—", val wifiFrequency: String = "—", val connectionNote: String = "", val discoveryStatus: String = "Not recorded", val discoveryMs: Long = -1L, val wifiSsid: String = "Unavailable", val wifiBssid: String = "Unavailable", val downloadData: Double = 0.0, val uploadData: Double = 0.0)
+data class TestResult(val date: String, val download: Double, val upload: Double, val ping: Long, val jitter: Double, val server: String, val downloadAverage: Double = 0.0, val downloadPeak: Double = 0.0, val uploadAverage: Double = 0.0, val uploadPeak: Double = 0.0, val loadedPing: Long = -1L, val loadedJitter: Double = 0.0, val failedProbes: Int = 0, val probeCount: Int = 0, val networkType: String = "Unknown", val internetAvailable: Boolean = false, val wifiSignal: String = "—", val wifiQuality: String = "—", val wifiLink: String = "—", val wifiFrequency: String = "—", val connectionNote: String = "", val discoveryStatus: String = "Not recorded", val discoveryMs: Long = -1L, val wifiSsid: String = "Unavailable", val wifiBssid: String = "Unavailable", val downloadData: Double = 0.0, val uploadData: Double = 0.0, val dataUsedBytes: Long = 0L)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); LiveUpdater.init(this); AppLog.init(applicationContext); setContent { SpeedTesterApp(this) } }
@@ -115,6 +117,13 @@ class MainActivity : ComponentActivity() {
 private fun SpeedTesterApp(context: Context) {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("speedtester", Context.MODE_PRIVATE) }
+    val automation = remember { AutomationSettings(prefs) }
+    val history = remember {
+        runCatching {
+            HistoryJsonCodec.decode(TestHistoryStore.read(context, prefs.getString("history", "[]")))
+                .toMutableStateList()
+        }.getOrElse { mutableStateListOf() }
+    }
     val endpoint = "https://www.speedtest.net/api/js/servers?engine=js&https_functional=true&limit=1000&search=Mauritius"
     var availableServers by remember { mutableStateOf<List<NdtServerCandidate>>(emptyList()) }
     var selectedServer by remember { mutableStateOf<NdtServerCandidate?>(null) }
@@ -174,12 +183,15 @@ private fun SpeedTesterApp(context: Context) {
     val serverPageCount = maxOf(1, (filteredServers.size + serverPageSize - 1) / serverPageSize)
     val visibleServers = filteredServers.drop(serverPage * serverPageSize).take(serverPageSize)
     LaunchedEffect(filteredServers.size, serverSearch) { serverPage = 0 }
-    // No server to pick by hand each launch: reuse last time's server if it's still listed,
-    // otherwise take the one with the lowest latency (the list is sorted that way).
+    // No server to pick by hand each launch: use the one with the best earlier results on this network.
+    // A server picked by hand is reused for as long as it is listed.
     LaunchedEffect(availableServers) {
         if (availableServers.isNotEmpty() && (selectedServer == null || availableServers.none { it.serverId == selectedServer?.serverId && it.host == selectedServer?.host })) {
             val savedId = prefs.getString("selected_server_id", null)
-            selectedServer = availableServers.firstOrNull { it.serverId.isNotBlank() && it.serverId == savedId }
+            val network = withContext(Dispatchers.IO) { readNetworkInfo(context) }
+            selectedServer = (if (automation.automaticServer)
+                ServerChoice.automatic(availableServers, history, network.type, network.ssid) else null)
+                ?: availableServers.firstOrNull { it.serverId.isNotBlank() && it.serverId == savedId }
                 ?: availableServers.first()
         }
     }
@@ -252,12 +264,6 @@ private fun SpeedTesterApp(context: Context) {
     fun logDiagnostic(message: String) { AppLog.add("SPEED", message) }
     val downloadSamples = remember { mutableStateListOf<Float>() }
     val uploadSamples = remember { mutableStateListOf<Float>() }
-    val history = remember {
-        runCatching {
-            HistoryJsonCodec.decode(TestHistoryStore.read(context, prefs.getString("history", "[]")))
-                .toMutableStateList()
-        }.getOrElse { mutableStateListOf() }
-    }
     val historyWrites = remember { Mutex() }
     // Serialize edits and publish on main after the durable write completes on IO.
     suspend fun persistHistory(update: (List<TestResult>) -> List<TestResult>): Boolean = historyWrites.withLock {
@@ -276,13 +282,182 @@ private fun SpeedTesterApp(context: Context) {
         ok
     }
     var selectedHistory by remember { mutableStateOf<TestResult?>(null) }
+    var runningTest by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var askMobileData by remember { mutableStateOf(false) }
+    val startTest: () -> Unit = {
+        if (!testing) {
+            gaugeLiveMbps = 0f
+            gaugeUpload = false; liveDownloadMbps = 0f; liveUploadMbps = 0f; downloadPhaseMbps = null; uploadPhaseMbps = null; testing = true; error = null; progress = 0f; loggedPhase = ""; livePing = -1L; liveJitter = 0.0; downloadAverage = 0.0; downloadPeak = 0.0; uploadAverage = 0.0; uploadPeak = 0.0; loadedPing = -1L; loadedJitter = 0.0; failedProbes = 0; probeCount = 0; downloadSamples.clear(); uploadSamples.clear(); status = "Preparing test…"; activityLog.clear(); activityLog.add("Validating Mauritius Ookla server"); activityLog.add("Preparing HTTPS throughput and latency probes"); activityLog.add("Directory: " + endpoint.trim()); while (activityLog.size > 8) activityLog.removeAt(0)
+                                logDiagnostic("========== SPEED TEST START ==========")
+            logDiagnostic("Server directory: Speedtest.net public API · country MU")
+            logDiagnostic("Network: " + netInfo.type + " | internet=" + netInfo.connected + " | Wi-Fi RSSI=" + netInfo.signal + " | quality=" + netInfo.quality + " | link=" + netInfo.link + " | band=" + netInfo.frequency)
+            logDiagnostic("Device clock: " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", java.util.Locale.getDefault()).format(java.util.Date()))
+            val chosenServerAtStart = selectedServerLive
+            val length = if (automation.shortOnMetered && isMetered(context)) PhaseLength.SHORT else PhaseLength.FULL
+            val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val networkAtStart = connectivity.activeNetwork
+            val networkCancellation = NetworkTestCancellation()
+            val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    if (network != networkAtStart) networkCancellation.networkChanged()
+                }
+                override fun onLost(network: android.net.Network) {
+                    if (network == networkAtStart) networkCancellation.networkChanged()
+                }
+            }
+            val watchingNetwork = runCatching {
+                connectivity.registerDefaultNetworkCallback(networkCallback)
+                true
+            }.getOrDefault(false)
+            val testJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                try {
+                    val testNetworkAtStart = withContext(Dispatchers.IO) { readNetworkInfo(context) }
+                    var candidate = chosenServerAtStart
+                     if (lastRefresh == 0L || android.os.SystemClock.elapsedRealtime() - lastRefresh > 900_000L) {
+                         val fresh = runCatching { withContext(Dispatchers.IO) { SpeedEngine.discoverCandidates() } }.getOrNull()
+                         if (!fresh.isNullOrEmpty()) {
+                             availableServers = fresh
+                             lastRefresh = android.os.SystemClock.elapsedRealtime()
+                             candidate = fresh.firstOrNull { it.serverId == candidate?.serverId && it.host == candidate?.host }
+                                 ?: fresh.firstOrNull { it.latencyMs != null } ?: fresh.first()
+                             selectedServer = candidate
+                         }
+                     }
+                     suspend fun measure(serverCandidate: NdtServerCandidate): SpeedOutcome = SpeedEngine.run(endpoint.trim().trimEnd('/'), serverCandidate, length, { server ->
+                        scope.launch {
+                            serverDetails = server
+                            prefs.edit().putString("server_host", server.host).putString("server_city", server.city).putString("server_country", server.country).apply()
+                            val coords = withContext(Dispatchers.IO) { ServerGeoLocator.locate(server.city, server.country) }
+                            val mapped = server.copy(latitude = coords?.first, longitude = coords?.second)
+                            serverDetails = mapped
+                            prefs.edit().putString("server_lat", mapped.latitude?.toString()).putString("server_lon", mapped.longitude?.toString()).apply()
+                        }
+                    }, { phase, value, mbps, needleMbps ->
+                        status = phase; progress = value
+                        if (phase.contains("Upload", true)) {
+                            gaugeUpload = true
+                            gaugeLiveMbps = needleMbps ?: 0f
+                            liveUploadMbps = mbps.coerceAtLeast(0f)
+                        } else if (phase.contains("Download", true)) {
+                            gaugeUpload = false
+                            gaugeLiveMbps = needleMbps ?: 0f
+                            liveDownloadMbps = mbps.coerceAtLeast(0f)
+                        }
+                        if (loggedPhase != phase) { loggedPhase = phase; activityLog.add(phase + " phase started"); while (activityLog.size > 8) activityLog.removeAt(0) }
+                        if (mbps > 0f) { val isUpload = phase.contains("Upload", true); val target = if (isUpload) uploadSamples else downloadSamples; target.add(mbps); if (target.size > 80) target.removeAt(0); if (isUpload) { uploadAverage = target.average(); uploadPeak = (target.maxOrNull() ?: mbps).toDouble() } else { downloadAverage = target.average(); downloadPeak = (target.maxOrNull() ?: mbps).toDouble() }; val line = phase + " live rate: " + String.format(java.util.Locale.US, "%.1f Mbps", mbps); if (activityLog.lastOrNull()?.startsWith(phase + " live rate:") == true) activityLog[activityLog.lastIndex] = line else { activityLog.add(line); if (activityLog.size > 8) activityLog.removeAt(0) } }
+                    }, { isUploadPhase, completedMbps ->
+                        if (isUploadPhase) {
+                            gaugeUpload = true
+                            uploadPhaseMbps = completedMbps
+                        } else {
+                            gaugeUpload = false
+                            downloadPhaseMbps = completedMbps
+                        }
+                        gaugeLiveMbps = completedMbps.toFloat()
+                    }, { p, j -> ping = p; jitter = j; livePing = p; liveJitter = j }, { message -> scope.launch { logDiagnostic(message); when { message.startsWith("DISCOVERY TIME:") -> serverDiscoveryMs = message.substringAfter(":").trim().removeSuffix("ms").toLongOrNull() ?: -1L; message.startsWith("DISCOVERY STATUS:") -> serverDiscoveryStatus = message.substringAfter(":").trim() } } })
+                    val original = candidate ?: error("No Mauritius server available")
+                     val result = try { measure(original) } catch (first: Exception) {
+                         if (first is CancellationException) throw first
+                         if (networkCancellation.hasChanged() || connectivity.activeNetwork != networkAtStart) throw first
+                         logDiagnostic("SERVER_FAILURE " + original.serverId + ": " + first.javaClass.simpleName)
+                         status = "Refreshing failed server…"
+                         val refreshed = withContext(Dispatchers.IO) { SpeedEngine.discoverCandidates() }
+                         if (refreshed.isNotEmpty()) {
+                             availableServers = refreshed
+                             lastRefresh = android.os.SystemClock.elapsedRealtime()
+                         }
+                         val alternate = refreshed.firstOrNull { it.host != original.host && it.latencyMs != null }
+                             ?: refreshed.firstOrNull { it.host != original.host } ?: throw first
+                         downloadSamples.clear(); uploadSamples.clear()
+                         downloadAverage = 0.0; downloadPeak = 0.0
+                         uploadAverage = 0.0; uploadPeak = 0.0
+                         liveDownloadMbps = 0f; liveUploadMbps = 0f
+                         gaugeLiveMbps = 0f
+                         gaugeUpload = false
+                         logDiagnostic("SERVER_FAILOVER " + original.serverId + " -> " + alternate.serverId)
+                         candidate = alternate
+                         selectedServer = alternate
+                         measure(alternate)
+                     }
+                     download = result.download; upload = result.upload; ping = result.ping; jitter = result.jitter
+                    downloadTcp = result.downloadTcp; uploadTcp = result.uploadTcp
+                    serverIp = result.serverIp; dnsLookupMs = result.dnsLookupMs
+                    downloadAverage = result.downloadAverage; downloadPeak = result.downloadPeak; uploadAverage = result.uploadAverage; uploadPeak = result.uploadPeak
+                    loadedPing = result.loadedPing; loadedJitter = result.loadedJitter; failedProbes = result.failedProbes; probeCount = result.probeCount
+                    val connectionSnapshot = withContext(Dispatchers.IO) { readNetworkInfo(context) }
+                    netInfo = connectionSnapshot
+                    val networkChanged = networkCancellation.hasChanged() ||
+                        connectivity.activeNetwork != networkAtStart ||
+                        NetworkSnapshotPolicy.changed(
+                            testNetworkAtStart.type, connectionSnapshot.type,
+                            testNetworkAtStart.ssid, connectionSnapshot.ssid,
+                            testNetworkAtStart.bssid, connectionSnapshot.bssid
+                        )
+                    if (networkChanged) {
+                        status = "Network changed — test not saved"
+                        error = "Connection changed during the test. Retry on a stable network."
+                        logDiagnostic("NETWORK_CHANGED_DURING_TEST — discarding mixed-network result")
+                        return@launch
+                    }
+                    val saved = TestResult(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date()), download, upload, ping, jitter, listOf(candidate?.host.orEmpty(), candidate?.city.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { endpoint }, downloadAverage, downloadPeak, uploadAverage, uploadPeak, loadedPing, loadedJitter, failedProbes, probeCount, testNetworkAtStart.type, testNetworkAtStart.connected, testNetworkAtStart.signal, testNetworkAtStart.quality, testNetworkAtStart.link, testNetworkAtStart.frequency, testNetworkAtStart.note, serverDiscoveryStatus, serverDiscoveryMs, testNetworkAtStart.ssid, testNetworkAtStart.bssid, result.downloadData, result.uploadData, result.dataUsedBytes)
+                    if (!persistHistory { (listOf(saved) + it).take(100) }) {
+                        status = "Test complete — history not saved"
+                        return@launch
+                    }
+ logDiagnostic("RESULT download=" + "%.2f".format(java.util.Locale.US, download) + " Mbps, upload=" + "%.2f".format(java.util.Locale.US, upload) + " Mbps, idlePing=" + ping + " ms, jitter=" + "%.2f".format(java.util.Locale.US, jitter) + " ms"); logDiagnostic("Stability: loadedPing=" + loadedPing + " ms, loadedJitter=" + "%.2f".format(java.util.Locale.US, loadedJitter) + " ms, failedProbes=" + failedProbes + "/" + probeCount); logDiagnostic("========== SPEED TEST SUCCESS =========="); status = "Test complete"; activityLog.add("Test completed successfully"); activityLog.add("Download: " + String.format(java.util.Locale.US, "%.1f Mbps", download) + " · Upload: " + String.format(java.util.Locale.US, "%.1f Mbps", upload)); activityLog.add("Loaded TCP ping: " + (if (loadedPing >= 0) "$loadedPing ms" else "unavailable") + " · failed probes $failedProbes/$probeCount"); while (activityLog.size > 8) activityLog.removeAt(0)
+                } catch (e: CancellationException) {
+                    if (networkCancellation.hasChanged()) {
+                        status = "Network changed — test cancelled"
+                        error = "Connection changed during the test. Retry on a stable network."
+                        gaugeLiveMbps = 0f
+                        logDiagnostic("NETWORK_CHANGED_DURING_TEST — transfer cancelled")
+                    } else {
+                        status = "Test stopped"
+                    }
+                    throw e
+                } catch (e: Exception) { if (serverDiscoveryStatus == "Discovering…") serverDiscoveryStatus = "Failed"; logDiagnostic("FATAL " + e.javaClass.name + ": " + (e.message ?: "Test failed")); e.cause?.let { logDiagnostic("CAUSE " + it.javaClass.name + ": " + (it.message ?: "no message")) }; e.stackTrace.take(8).forEach { logDiagnostic("  at " + it.toString()) }; error = e.message ?: "Test failed"; status = "Test failed"; activityLog.add("ERROR: " + (e.message ?: "Test failed")); while (activityLog.size > 8) activityLog.removeAt(0) }
+                finally {
+                    if (watchingNetwork) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+                    testing = false
+                    progress = 1f
+                }
+            }
+            runningTest = testJob
+            networkCancellation.attach(testJob)
+            // Check after registration too, in case the default network changed immediately.
+            if (connectivity.activeNetwork != networkAtStart) networkCancellation.networkChanged()
+        }
+    }
+    val askOrStart: () -> Unit = {
+        if (automation.askOnMetered && isMetered(context)) { askMobileData = true } else { startTest() }
+    }
+    // A dark screen slows the radio down and would spoil the measurement.
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(testing) {
+        view.keepScreenOn = testing
+        onDispose { view.keepScreenOn = false }
+    }
+    var openedTest by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(selectedServerLive != null) {
+        if (selectedServerLive != null && !openedTest) {
+            openedTest = true
+            val onWifi = withContext(Dispatchers.IO) { readNetworkInfo(context).type } == "Wi-Fi"
+            if (automation.testOnOpen && onWifi && !isMetered(context)) startTest()
+        }
+    }
     BackHandler(enabled = activeTab == 10) { activeTab = 0 }
+    BackHandler(enabled = activeTab == 11) { activeTab = 3 }
     BackHandler(enabled = activeTab == 8) { selectedHistory = null; activeTab = 1 }
     BackHandler(enabled = activeTab == 5 || activeTab == 6 || activeTab == 7) { activeTab = 0 }
     BackHandler(enabled = activeTab == 9) { activeTab = 3 }
     BackHandler(enabled = activeTab == 3 && showUpdateDetails) { showUpdateDetails = false }
     BackHandler(enabled = activeTab == 1 || activeTab == 2) { activeTab = 3 }
     N2K02Theme {
+        if (askMobileData) MobileDataQuestion(
+            estimateMb = DataUse.estimateMb(history, netInfo.type, automation.shortOnMetered),
+            start = { askAgain -> askMobileData = false; automation.askOnMetered = askAgain; startTest() },
+            cancel = { askMobileData = false },
+        )
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -299,6 +474,7 @@ private fun SpeedTesterApp(context: Context) {
                                     activeTab == 6 -> Icons.Default.Bolt
                                     activeTab == 5 -> Icons.Default.Wifi
                                     activeTab == 9 -> Icons.Default.LocationOn
+                                    activeTab == 11 -> Icons.Default.AutoAwesome
                                     activeTab == 3 && showUpdateDetails -> Icons.Default.Update
                                     activeTab == 3 -> Icons.Default.Settings
                                     activeTab == 2 -> Icons.Default.Timeline
@@ -316,6 +492,7 @@ private fun SpeedTesterApp(context: Context) {
                                 activeTab == 6 -> "Test Servers"
                                 activeTab == 5 -> "Wi-Fi Analyser"
                                 activeTab == 9 -> "Permissions"
+                                activeTab == 11 -> "Automation"
                                 activeTab == 3 && showUpdateDetails -> "About & updates"
                                 activeTab == 3 -> "Settings"
                                 activeTab == 2 -> "Server"
@@ -333,46 +510,67 @@ private fun SpeedTesterApp(context: Context) {
                 )
             },
             bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    NavigationBarItem(
-                        selected = activeTab == 0,
-                        onClick = { activeTab = 0; showUpdateDetails = false },
-                        icon = { Icon(Icons.Default.Speed, contentDescription = "Speed test") },
-                        label = { Text("Speed") },
-                    )
-                    NavigationBarItem(
-                        selected = activeTab == 10,
-                        onClick = { activeTab = 10; showUpdateDetails = false },
-                        icon = { Icon(Icons.Default.Timeline, contentDescription = "Network Quality") },
-                        label = { Text("Quality") },
-                        alwaysShowLabel = true,
-                    )
-                    NavigationBarItem(
-                        selected = activeTab == 5,
-                        onClick = { activeTab = 5; showUpdateDetails = false },
-                        icon = { Icon(Icons.Default.Wifi, contentDescription = "Wi-Fi Analyser") },
-                        label = { Text("Wi-Fi") },
-                        alwaysShowLabel = true,
-                    )
-                    NavigationBarItem(
-                        selected = activeTab != 0 && activeTab != 10 && activeTab != 5,
-                        onClick = { activeTab = 3; showUpdateDetails = false },
-                        icon = { dev.n2k02.updater.N2K02UpdateBadgedIcon(updateStatus) { Icon(Icons.Default.Settings, "Settings") } },
-                        label = { Text("Settings") },
-                    )
-                    NavigationBarItem(
-                        selected = false,
-                        onClick = {
-                            // Preserve an explicit cancellation event before stopping work.
-                            if (testing) logDiagnostic("SPEED_TEST_CANCELLED_BY_QUIT")
-                            scope.cancel()
-                            LiveUpdater.controller.cancel()
-                            (context as? ComponentActivity)?.finishAndRemoveTask()
-                        },
-                        icon = { Icon(Icons.Default.PowerSettingsNew, contentDescription = "Quit") },
-                        label = { Text("Quit") },
-                        alwaysShowLabel = true,
-                    )
+                Column {
+                    // Always in reach, also on small screens where the page itself scrolls.
+                    if (activeTab == 0) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        if (testing) OutlinedButton(
+                            onClick = {
+                                logDiagnostic("SPEED_TEST_STOPPED")
+                                runningTest?.cancel()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(58.dp),
+                        ) {
+                            Icon(Icons.Default.Stop, null); Spacer(Modifier.width(6.dp))
+                            Text("STOP TEST", fontWeight = FontWeight.Bold)
+                        } else Button(
+                            onClick = askOrStart, enabled = selectedServerLive != null,
+                            modifier = Modifier.fillMaxWidth().height(58.dp),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp))
+                            Text(if (selectedServerLive == null) "FINDING A SERVER…" else "START TEST", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        NavigationBarItem(
+                            selected = activeTab == 0,
+                            onClick = { activeTab = 0; showUpdateDetails = false },
+                            icon = { Icon(Icons.Default.Speed, contentDescription = "Speed test") },
+                            label = { Text("Speed") },
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == 10,
+                            onClick = { activeTab = 10; showUpdateDetails = false },
+                            icon = { Icon(Icons.Default.Timeline, contentDescription = "Network Quality") },
+                            label = { Text("Quality") },
+                            alwaysShowLabel = true,
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == 5,
+                            onClick = { activeTab = 5; showUpdateDetails = false },
+                            icon = { Icon(Icons.Default.Wifi, contentDescription = "Wi-Fi Analyser") },
+                            label = { Text("Wi-Fi") },
+                            alwaysShowLabel = true,
+                        )
+                        NavigationBarItem(
+                            selected = activeTab != 0 && activeTab != 10 && activeTab != 5,
+                            onClick = { activeTab = 3; showUpdateDetails = false },
+                            icon = { dev.n2k02.updater.N2K02UpdateBadgedIcon(updateStatus) { Icon(Icons.Default.Settings, "Settings") } },
+                            label = { Text("Settings") },
+                        )
+                        NavigationBarItem(
+                            selected = false,
+                            onClick = {
+                                // Preserve an explicit cancellation event before stopping work.
+                                if (testing) logDiagnostic("SPEED_TEST_CANCELLED_BY_QUIT")
+                                scope.cancel()
+                                LiveUpdater.controller.cancel()
+                                (context as? ComponentActivity)?.finishAndRemoveTask()
+                            },
+                            icon = { Icon(Icons.Default.PowerSettingsNew, contentDescription = "Quit") },
+                            label = { Text("Quit") },
+                            alwaysShowLabel = true,
+                        )
+                    }
                 }
             }, containerColor = MaterialTheme.colorScheme.background
         ) { padding ->
@@ -382,6 +580,7 @@ private fun SpeedTesterApp(context: Context) {
                     modifier = Modifier.fillMaxSize().padding(padding)
                 )
                 5 -> WifiAnalyzerScreen(context, modifier = Modifier.fillMaxSize().padding(padding))
+                11 -> SpeedAutomationScreen(automation, modifier = Modifier.fillMaxSize().padding(padding))
                 9 -> SpeedTesterPermissionsScreen(context, modifier = Modifier.fillMaxSize().padding(padding))
                 0 -> LazyColumn(
                     Modifier.fillMaxSize().padding(padding).padding(horizontal = 14.dp),
@@ -503,150 +702,13 @@ private fun SpeedTesterApp(context: Context) {
                                             fontWeight = FontWeight.Bold)
                                     }
                                 }
-                                Button(onClick = {
-                                    if (!testing) {
-                                        gaugeLiveMbps = 0f
-                                        gaugeUpload = false; liveDownloadMbps = 0f; liveUploadMbps = 0f; downloadPhaseMbps = null; uploadPhaseMbps = null; testing = true; error = null; progress = 0f; loggedPhase = ""; livePing = -1L; liveJitter = 0.0; downloadAverage = 0.0; downloadPeak = 0.0; uploadAverage = 0.0; uploadPeak = 0.0; loadedPing = -1L; loadedJitter = 0.0; failedProbes = 0; probeCount = 0; downloadSamples.clear(); uploadSamples.clear(); status = "Preparing test…"; activityLog.clear(); activityLog.add("Validating Mauritius Ookla server"); activityLog.add("Preparing HTTPS throughput and latency probes"); activityLog.add("Directory: " + endpoint.trim()); while (activityLog.size > 8) activityLog.removeAt(0)
-                                                            logDiagnostic("========== SPEED TEST START ==========")
-                                        logDiagnostic("Server directory: Speedtest.net public API · country MU")
-                                        logDiagnostic("Network: " + netInfo.type + " | internet=" + netInfo.connected + " | Wi-Fi RSSI=" + netInfo.signal + " | quality=" + netInfo.quality + " | link=" + netInfo.link + " | band=" + netInfo.frequency)
-                                        logDiagnostic("Device clock: " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", java.util.Locale.getDefault()).format(java.util.Date()))
-                                        val chosenServerAtStart = selectedServerLive
-                                        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-                                        val networkAtStart = connectivity.activeNetwork
-                                        val networkCancellation = NetworkTestCancellation()
-                                        val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
-                                            override fun onAvailable(network: android.net.Network) {
-                                                if (network != networkAtStart) networkCancellation.networkChanged()
-                                            }
-                                            override fun onLost(network: android.net.Network) {
-                                                if (network == networkAtStart) networkCancellation.networkChanged()
-                                            }
-                                        }
-                                        val watchingNetwork = runCatching {
-                                            connectivity.registerDefaultNetworkCallback(networkCallback)
-                                            true
-                                        }.getOrDefault(false)
-                                        val testJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                            try {
-                                                val testNetworkAtStart = withContext(Dispatchers.IO) { readNetworkInfo(context) }
-                                                var candidate = chosenServerAtStart
-                                                 if (lastRefresh == 0L || android.os.SystemClock.elapsedRealtime() - lastRefresh > 900_000L) {
-                                                     val fresh = runCatching { withContext(Dispatchers.IO) { SpeedEngine.discoverCandidates() } }.getOrNull()
-                                                     if (!fresh.isNullOrEmpty()) {
-                                                         availableServers = fresh
-                                                         lastRefresh = android.os.SystemClock.elapsedRealtime()
-                                                         candidate = fresh.firstOrNull { it.serverId == candidate?.serverId && it.host == candidate?.host }
-                                                             ?: fresh.firstOrNull { it.latencyMs != null } ?: fresh.first()
-                                                         selectedServer = candidate
-                                                     }
-                                                 }
-                                                 suspend fun measure(serverCandidate: NdtServerCandidate): SpeedOutcome = SpeedEngine.run(endpoint.trim().trimEnd('/'), serverCandidate, { server ->
-                                                    scope.launch {
-                                                        serverDetails = server
-                                                        prefs.edit().putString("server_host", server.host).putString("server_city", server.city).putString("server_country", server.country).apply()
-                                                        val coords = withContext(Dispatchers.IO) { ServerGeoLocator.locate(server.city, server.country) }
-                                                        val mapped = server.copy(latitude = coords?.first, longitude = coords?.second)
-                                                        serverDetails = mapped
-                                                        prefs.edit().putString("server_lat", mapped.latitude?.toString()).putString("server_lon", mapped.longitude?.toString()).apply()
-                                                    }
-                                                }, { phase, value, mbps, needleMbps ->
-                                                    status = phase; progress = value
-                                                    if (phase.contains("Upload", true)) {
-                                                        gaugeUpload = true
-                                                        gaugeLiveMbps = needleMbps ?: 0f
-                                                        liveUploadMbps = mbps.coerceAtLeast(0f)
-                                                    } else if (phase.contains("Download", true)) {
-                                                        gaugeUpload = false
-                                                        gaugeLiveMbps = needleMbps ?: 0f
-                                                        liveDownloadMbps = mbps.coerceAtLeast(0f)
-                                                    }
-                                                    if (loggedPhase != phase) { loggedPhase = phase; activityLog.add(phase + " phase started"); while (activityLog.size > 8) activityLog.removeAt(0) }
-                                                    if (mbps > 0f) { val isUpload = phase.contains("Upload", true); val target = if (isUpload) uploadSamples else downloadSamples; target.add(mbps); if (target.size > 80) target.removeAt(0); if (isUpload) { uploadAverage = target.average(); uploadPeak = (target.maxOrNull() ?: mbps).toDouble() } else { downloadAverage = target.average(); downloadPeak = (target.maxOrNull() ?: mbps).toDouble() }; val line = phase + " live rate: " + String.format(java.util.Locale.US, "%.1f Mbps", mbps); if (activityLog.lastOrNull()?.startsWith(phase + " live rate:") == true) activityLog[activityLog.lastIndex] = line else { activityLog.add(line); if (activityLog.size > 8) activityLog.removeAt(0) } }
-                                                }, { isUploadPhase, completedMbps ->
-                                                    if (isUploadPhase) {
-                                                        gaugeUpload = true
-                                                        uploadPhaseMbps = completedMbps
-                                                    } else {
-                                                        gaugeUpload = false
-                                                        downloadPhaseMbps = completedMbps
-                                                    }
-                                                    gaugeLiveMbps = completedMbps.toFloat()
-                                                }, { p, j -> ping = p; jitter = j; livePing = p; liveJitter = j }, { message -> scope.launch { logDiagnostic(message); when { message.startsWith("DISCOVERY TIME:") -> serverDiscoveryMs = message.substringAfter(":").trim().removeSuffix("ms").toLongOrNull() ?: -1L; message.startsWith("DISCOVERY STATUS:") -> serverDiscoveryStatus = message.substringAfter(":").trim() } } })
-                                                val original = candidate ?: error("No Mauritius server available")
-                                                 val result = try { measure(original) } catch (first: Exception) {
-                                                     if (first is CancellationException) throw first
-                                                     if (networkCancellation.hasChanged() || connectivity.activeNetwork != networkAtStart) throw first
-                                                     logDiagnostic("SERVER_FAILURE " + original.serverId + ": " + first.javaClass.simpleName)
-                                                     status = "Refreshing failed server…"
-                                                     val refreshed = withContext(Dispatchers.IO) { SpeedEngine.discoverCandidates() }
-                                                     if (refreshed.isNotEmpty()) {
-                                                         availableServers = refreshed
-                                                         lastRefresh = android.os.SystemClock.elapsedRealtime()
-                                                     }
-                                                     val alternate = refreshed.firstOrNull { it.host != original.host && it.latencyMs != null }
-                                                         ?: refreshed.firstOrNull { it.host != original.host } ?: throw first
-                                                     downloadSamples.clear(); uploadSamples.clear()
-                                                     downloadAverage = 0.0; downloadPeak = 0.0
-                                                     uploadAverage = 0.0; uploadPeak = 0.0
-                                                     liveDownloadMbps = 0f; liveUploadMbps = 0f
-                                                     gaugeLiveMbps = 0f
-                                                     gaugeUpload = false
-                                                     logDiagnostic("SERVER_FAILOVER " + original.serverId + " -> " + alternate.serverId)
-                                                     candidate = alternate
-                                                     selectedServer = alternate
-                                                     measure(alternate)
-                                                 }
-                                                 download = result.download; upload = result.upload; ping = result.ping; jitter = result.jitter
-                                                downloadTcp = result.downloadTcp; uploadTcp = result.uploadTcp
-                                                serverIp = result.serverIp; dnsLookupMs = result.dnsLookupMs
-                                                downloadAverage = result.downloadAverage; downloadPeak = result.downloadPeak; uploadAverage = result.uploadAverage; uploadPeak = result.uploadPeak
-                                                loadedPing = result.loadedPing; loadedJitter = result.loadedJitter; failedProbes = result.failedProbes; probeCount = result.probeCount
-                                                val connectionSnapshot = withContext(Dispatchers.IO) { readNetworkInfo(context) }
-                                                netInfo = connectionSnapshot
-                                                val networkChanged = networkCancellation.hasChanged() ||
-                                                    connectivity.activeNetwork != networkAtStart ||
-                                                    NetworkSnapshotPolicy.changed(
-                                                        testNetworkAtStart.type, connectionSnapshot.type,
-                                                        testNetworkAtStart.ssid, connectionSnapshot.ssid,
-                                                        testNetworkAtStart.bssid, connectionSnapshot.bssid
-                                                    )
-                                                if (networkChanged) {
-                                                    status = "Network changed — test not saved"
-                                                    error = "Connection changed during the test. Retry on a stable network."
-                                                    logDiagnostic("NETWORK_CHANGED_DURING_TEST — discarding mixed-network result")
-                                                    return@launch
-                                                }
-                                                val saved = TestResult(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date()), download, upload, ping, jitter, listOf(candidate?.host.orEmpty(), candidate?.city.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { endpoint }, downloadAverage, downloadPeak, uploadAverage, uploadPeak, loadedPing, loadedJitter, failedProbes, probeCount, testNetworkAtStart.type, testNetworkAtStart.connected, testNetworkAtStart.signal, testNetworkAtStart.quality, testNetworkAtStart.link, testNetworkAtStart.frequency, testNetworkAtStart.note, serverDiscoveryStatus, serverDiscoveryMs, testNetworkAtStart.ssid, testNetworkAtStart.bssid, result.downloadData, result.uploadData)
-                                                if (!persistHistory { (listOf(saved) + it).take(100) }) {
-                                                    status = "Test complete — history not saved"
-                                                    return@launch
-                                                }
- logDiagnostic("RESULT download=" + "%.2f".format(java.util.Locale.US, download) + " Mbps, upload=" + "%.2f".format(java.util.Locale.US, upload) + " Mbps, idlePing=" + ping + " ms, jitter=" + "%.2f".format(java.util.Locale.US, jitter) + " ms"); logDiagnostic("Stability: loadedPing=" + loadedPing + " ms, loadedJitter=" + "%.2f".format(java.util.Locale.US, loadedJitter) + " ms, failedProbes=" + failedProbes + "/" + probeCount); logDiagnostic("========== SPEED TEST SUCCESS =========="); status = "Test complete"; activityLog.add("Test completed successfully"); activityLog.add("Download: " + String.format(java.util.Locale.US, "%.1f Mbps", download) + " · Upload: " + String.format(java.util.Locale.US, "%.1f Mbps", upload)); activityLog.add("Loaded TCP ping: " + (if (loadedPing >= 0) "$loadedPing ms" else "unavailable") + " · failed probes $failedProbes/$probeCount"); while (activityLog.size > 8) activityLog.removeAt(0)
-                                            } catch (e: CancellationException) {
-                                                if (networkCancellation.hasChanged()) {
-                                                    status = "Network changed — test cancelled"
-                                                    error = "Connection changed during the test. Retry on a stable network."
-                                                    gaugeLiveMbps = 0f
-                                                    logDiagnostic("NETWORK_CHANGED_DURING_TEST — transfer cancelled")
-                                                }
-                                                throw e
-                                            } catch (e: Exception) { if (serverDiscoveryStatus == "Discovering…") serverDiscoveryStatus = "Failed"; logDiagnostic("FATAL " + e.javaClass.name + ": " + (e.message ?: "Test failed")); e.cause?.let { logDiagnostic("CAUSE " + it.javaClass.name + ": " + (it.message ?: "no message")) }; e.stackTrace.take(8).forEach { logDiagnostic("  at " + it.toString()) }; error = e.message ?: "Test failed"; status = "Test failed"; activityLog.add("ERROR: " + (e.message ?: "Test failed")); while (activityLog.size > 8) activityLog.removeAt(0) }
-                                            finally {
-                                                if (watchingNetwork) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
-                                                testing = false
-                                                progress = 1f
-                                            }
-                                        }
-                                        networkCancellation.attach(testJob)
-                                        // Check after registration too, in case the default network changed immediately.
-                                        if (connectivity.activeNetwork != networkAtStart) networkCancellation.networkChanged()
-                                    }
-                                }, enabled = !testing && selectedServerLive != null, modifier = Modifier.fillMaxWidth().height(58.dp)) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text(if (testing) "TEST RUNNING…" else if (selectedServerLive == null) "SELECT A SERVER FIRST" else "START TEST", fontWeight = FontWeight.Bold) }
                                 if (testing) { Spacer(Modifier.height(8.dp)); LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
                                 error?.let { Spacer(Modifier.height(8.dp)); Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                             }
                         }
+                    }
+                    if (!testing && history.isNotEmpty()) item {
+                        SpeedInsightCard(remember(history.toList()) { SpeedInsight.explain(history.first(), history.drop(1)) })
                     }
                     item {
                         val previous = history.firstOrNull()
@@ -726,6 +788,7 @@ private fun SpeedTesterApp(context: Context) {
                     } else {
                         SpeedTestResultDetails(
                             result = result,
+                            findings = SpeedInsight.explain(result, history.drop(history.indexOf(result) + 1)),
                             modifier = Modifier.fillMaxSize().padding(padding),
                             back = { selectedHistory = null; activeTab = 1 },
                             share = { shareTestResult(context, result) },
@@ -748,7 +811,7 @@ private fun SpeedTesterApp(context: Context) {
                     error = serversError,
                     modifier = Modifier.fillMaxSize().padding(padding),
                     onSelect = { candidate ->
-                        if (!testing) { selectedServer = candidate; activeTab = 0 }
+                        if (!testing) { automation.automaticServer = false; selectedServer = candidate; activeTab = 0 }
                     },
                     onRefresh = {
 
@@ -886,6 +949,12 @@ private fun SpeedTesterApp(context: Context) {
                             modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp),
                         )
                         androidx.compose.material3.ListItem(
+                            headlineContent = { Text("Automation") },
+                            supportingContent = { Text("Server choice, mobile data and tests that start by themselves") },
+                            leadingContent = { Icon(Icons.Default.AutoAwesome, null) },
+                            modifier = Modifier.clickable { activeTab = 11; showUpdateDetails = false },
+                        )
+                        androidx.compose.material3.ListItem(
                             headlineContent = { Text("Permissions") },
                             supportingContent = { Text("Wi-Fi scanning, precise location and Android access") },
                             leadingContent = { Icon(Icons.Default.LocationOn, null) },
@@ -911,7 +980,6 @@ private fun SpeedTesterApp(context: Context) {
                             },
                         )
                         HorizontalDivider()
-                        
                         androidx.compose.material3.ListItem(
                             headlineContent = { Text("About & updates") },
                             supportingContent = { Text(if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version and update checks") },
@@ -1006,6 +1074,10 @@ private fun shareTestResult(context: Context, item: TestResult) {
     }
     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText), "Share speed test result"))
 }
+/** Mobile data, and Wi-Fi that Android was told to treat as limited, such as a phone hotspot. */
+private fun isMetered(context: Context): Boolean =
+    (context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+
 private data class NetworkInfo(val type: String, val connected: Boolean, val signal: String, val quality: String, val link: String, val frequency: String, val note: String, val ssid: String, val bssid: String)
 @Suppress("DEPRECATION")
 private fun readNetworkInfo(context: Context): NetworkInfo {
@@ -1262,7 +1334,7 @@ private data class NdtTcpInfo(
 ) {
     val retransmissionPercent: Double? get() = if ((bytesSent ?: 0L) > 0L && bytesRetrans != null) bytesRetrans!!.toDouble() * 100.0 / bytesSent!! else null
 }
-private data class SpeedOutcome(val download: Double, val upload: Double, val ping: Long, val jitter: Double, val downloadAverage: Double, val downloadPeak: Double, val uploadAverage: Double, val uploadPeak: Double, val loadedPing: Long, val loadedJitter: Double, val failedProbes: Int, val probeCount: Int, val downloadTcp: NdtTcpInfo?, val uploadTcp: NdtTcpInfo?, val serverIp: String, val dnsLookupMs: Long, val downloadData: Double = 0.0, val uploadData: Double = 0.0)
+private data class SpeedOutcome(val download: Double, val upload: Double, val ping: Long, val jitter: Double, val downloadAverage: Double, val downloadPeak: Double, val uploadAverage: Double, val uploadPeak: Double, val loadedPing: Long, val loadedJitter: Double, val failedProbes: Int, val probeCount: Int, val downloadTcp: NdtTcpInfo?, val uploadTcp: NdtTcpInfo?, val serverIp: String, val dnsLookupMs: Long, val downloadData: Double = 0.0, val uploadData: Double = 0.0, val dataUsedBytes: Long = 0L)
 private data class NdtMeasurement(val mbps: Double, val averageMbps: Double, val peakMbps: Double, val bytes: Long, val elapsedSeconds: Double, val tcpInfo: NdtTcpInfo?)
 private data class QualityAssessment(val score: Int, val label: String, val detail: String)
 private fun assessQuality(download: Double, upload: Double, ping: Long, jitter: Double, loadedPing: Long, failed: Int, probes: Int): QualityAssessment {
@@ -1325,14 +1397,10 @@ private fun requestDeviceLocation(context: Context, onLocation: (Location) -> Un
 }
 private object SpeedEngine {
     private const val SERVERS_URL = "https://www.speedtest.net/api/js/servers?engine=js&https_functional=true&limit=1000"
-    private const val TEST_SECONDS = 12L
-    private const val MAX_TEST_SECONDS = 18L
     /** Parallel connections start at [StreamScaling.INITIAL] and scale up to [StreamScaling.MAX] while throughput still climbs. */
     private const val STREAMS = StreamScaling.INITIAL
     /** The first part of each phase is TCP ramp-up; the headline speed is measured after it and after stream scaling settles. */
     private const val WARMUP_MS = 2000L
-    /** Always keep at least this much of the phase for the headline measurement window. */
-    private const val MIN_MEASURE_MS = 6000L
     private val discoveryClient = OkHttpClient.Builder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS).callTimeout(5, TimeUnit.SECONDS).build()
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -1437,12 +1505,12 @@ private object SpeedEngine {
     }
 
     /**
-     * Runs [STREAMS] transfers in parallel for [TEST_SECONDS], reporting the combined rate about every
+     * Runs [STREAMS] transfers in parallel for [length], reporting the combined rate about every
      * 250 ms. [transfer] performs one cancellable request, returning false for a handled size probe.
      * Only successful requests count toward worker health; uploads also track server-accepted bytes.
      */
     private suspend fun runPhase(
-        label: String, from: Float, to: Float, probeAddress: java.net.InetSocketAddress, verifyUpload: Boolean,
+        label: String, length: PhaseLength, from: Float, to: Float, probeAddress: java.net.InetSocketAddress, verifyUpload: Boolean,
         onUpdate: (String, Float, Float, Float?) -> Unit, onLog: (String) -> Unit,
         transfer: (
             transfers: PhaseTransfers,
@@ -1461,8 +1529,8 @@ private object SpeedEngine {
         val latency = java.util.Collections.synchronizedList(mutableListOf<Long>())
         val workers = java.util.concurrent.CopyOnWriteArrayList<kotlinx.coroutines.Job>()
         val start = System.nanoTime()
-        val duration = TimeUnit.SECONDS.toNanos(MAX_TEST_SECONDS)
-        val minimumDuration = TimeUnit.SECONDS.toNanos(TEST_SECONDS)
+        val duration = TimeUnit.SECONDS.toNanos(length.maximumSeconds)
+        val minimumDuration = TimeUnit.SECONDS.toNanos(length.minimumSeconds)
         val phaseDeadline = java.util.concurrent.atomic.AtomicLong(start + minimumDuration)
         val errors = java.util.concurrent.atomic.AtomicInteger()
         val successfulRequests = java.util.concurrent.atomic.AtomicLong()
@@ -1564,7 +1632,7 @@ private object SpeedEngine {
                     lastCheckMoved = movedBytes
                 }
                 if (warmupBytes < 0 && StreamScaling.warmupReached(elapsedMs, scalingSettled, WARMUP_MS,
-                        TimeUnit.SECONDS.toMillis(TEST_SECONDS), MIN_MEASURE_MS)) {
+                        TimeUnit.SECONDS.toMillis(length.minimumSeconds), length.minimumMeasureMs)) {
                     warmupBytes = total
                     warmupAt = now
                 }
@@ -1587,7 +1655,7 @@ private object SpeedEngine {
                     if (!extended) {
                         extended = true
                         phaseDeadline.set(start + duration)
-                        onLog("$label: unstable throughput, extending measurement to $MAX_TEST_SECONDS s")
+                        onLog("$label: unstable throughput, extending measurement to ${length.maximumSeconds} s")
                     }
                 }
             }
@@ -1640,7 +1708,7 @@ private object SpeedEngine {
         }
     }
 
-    suspend fun run(base: String, selectedServer: NdtServerCandidate?, onServer: (ServerDetails) -> Unit, onUpdate: (String, Float, Float, Float?) -> Unit, onPhaseFinished: (Boolean, Double) -> Unit, onMetrics: (Long, Double) -> Unit, onLog: (String) -> Unit): SpeedOutcome = withContext(Dispatchers.IO) {
+    suspend fun run(base: String, selectedServer: NdtServerCandidate?, length: PhaseLength, onServer: (ServerDetails) -> Unit, onUpdate: (String, Float, Float, Float?) -> Unit, onPhaseFinished: (Boolean, Double) -> Unit, onMetrics: (Long, Double) -> Unit, onLog: (String) -> Unit): SpeedOutcome = withContext(Dispatchers.IO) {
         val publishProgress: (String, Float, Float, Float?) -> Unit = { phase, progress, rate, needleRate ->
             // Drawing or input work on main should not delay the transfer sampling clock.
             launch(Dispatchers.Main.immediate) { onUpdate(phase, progress, rate, needleRate) }
@@ -1652,7 +1720,7 @@ private object SpeedEngine {
         val host = uploadUri.host ?: error("The selected Ookla server URL is invalid")
         val port = if (uploadUri.port > 0) uploadUri.port else 443
         val locationName = listOf(server.sponsor, server.city, server.countryName).filter { it.isNotBlank() }.joinToString(" · ")
-        onLog("Engine: Ookla-compatible HTTPS transfer test, " + StreamScaling.INITIAL + "-" + StreamScaling.MAX + " adaptive parallel connections per direction, " + TEST_SECONDS + "-" + MAX_TEST_SECONDS + " s per phase; measured payload Mbps")
+        onLog("Engine: Ookla-compatible HTTPS transfer test, " + StreamScaling.INITIAL + "-" + StreamScaling.MAX + " adaptive parallel connections per direction, " + length.minimumSeconds + "-" + length.maximumSeconds + " s per phase; measured payload Mbps")
         onLog("Discovery: Speedtest.net public server directory")
         onLog("Country filter: MU (enforced locally)")
         onLog("Selected server ID: " + server.serverId)
@@ -1691,7 +1759,7 @@ private object SpeedEngine {
         val downloadBase = java.net.URI(uploadEndpoint).let { u -> u.path.substringBeforeLast("/", "") + "/random4000x4000.jpg" }
         onLog("Download endpoint: " + java.net.URI(uploadUri.scheme, null, uploadUri.host, uploadUri.port, downloadBase, null, null))
         publishProgress("Downloading · Ookla server", .08f, 0f, null)
-        val down = runPhase("Downloading · Ookla server", .08f, .50f, probeAddress, false, publishProgress, onLog) { transfers, counter, _, _, _ ->
+        val down = runPhase("Downloading · Ookla server", length, .08f, .50f, probeAddress, false, publishProgress, onLog) { transfers, counter, _, _, _ ->
             val url = java.net.URI(uploadUri.scheme, uploadUri.userInfo, uploadUri.host, uploadUri.port, downloadBase, "nocache=" + System.nanoTime(), null).toString()
             val call = client.newCall(Request.Builder().url(url).header("Cache-Control", "no-cache").header("User-Agent", "SpeedTester-Android/1.0").build())
             transfers.run(cancel = call::cancel) {
@@ -1720,7 +1788,7 @@ private object SpeedEngine {
 
         publishProgress("Uploading · Ookla server", .55f, 0f, null)
         val payload = ByteArray(TransferTuning.MAX_UPLOAD_BYTES).also { java.security.SecureRandom().nextBytes(it) }
-        val up = runPhase("Uploading · Ookla server", .55f, .95f, probeAddress, true, publishProgress, onLog) { transfers, counter, accepted, sizing, remainingNanos ->
+        val up = runPhase("Uploading · Ookla server", length, .55f, .95f, probeAddress, true, publishProgress, onLog) { transfers, counter, accepted, sizing, remainingNanos ->
             val nonce = java.util.UUID.randomUUID().toString()
             val requestUrl = java.net.URI(uploadUri.scheme, uploadUri.userInfo, uploadUri.host, uploadUri.port, uploadUri.path, "nocache=$nonce", null).toString()
             val requestBytes = sizing.requestBytes(remainingNanos)
@@ -1766,6 +1834,6 @@ private object SpeedEngine {
             up.loadedPing + " ms; combined worst=" + loadedPing + " ms")
         onLog("Ookla-compatible server: " + server.host + " (" + locationName + ")")
         publishProgress("Complete", 1f, 0f, null)
-        SpeedOutcome(down.mbps, up.mbps, ping, jitter, down.averageMbps, down.peakMbps, up.averageMbps, up.peakMbps, loadedPing, loadedJitter, failed, totalProbes, null, null, resolvedAddress, dnsLookupMs, down.dataMbps, up.dataMbps)
+        SpeedOutcome(down.mbps, up.mbps, ping, jitter, down.averageMbps, down.peakMbps, up.averageMbps, up.peakMbps, loadedPing, loadedJitter, failed, totalProbes, null, null, resolvedAddress, dnsLookupMs, down.dataMbps, up.dataMbps, down.bytes + up.bytes)
     }
 }

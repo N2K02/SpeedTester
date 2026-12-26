@@ -8,7 +8,7 @@ internal object SpeedHistoryCsv {
         "loaded_jitter_ms", "failed_tcp_probes", "total_tcp_probes", "server", "network_type",
         "internet_available", "wifi_signal", "wifi_quality", "wifi_link_speed", "wifi_frequency",
         "connection_note", "discovery_status", "discovery_ms", "wifi_ssid", "wifi_bssid",
-        "download_data_mbps", "upload_data_mbps"
+        "download_data_mbps", "upload_data_mbps", "data_used_bytes"
     )
     private fun field(value: String): String {
         // Spreadsheet software can treat an untrusted SSID/server name as a formula.
@@ -29,7 +29,8 @@ internal object SpeedHistoryCsv {
                 field(item.wifiSignal), field(item.wifiQuality), field(item.wifiLink),
                 field(item.wifiFrequency), field(item.connectionNote), field(item.discoveryStatus),
                 item.discoveryMs.toString(), field(item.wifiSsid), field(item.wifiBssid),
-                item.downloadData.toString(), item.uploadData.toString()
+                item.downloadData.toString(), item.uploadData.toString(),
+                item.dataUsedBytes.toString()
             ).joinToString(",")).append("\r\n")
         }
     }

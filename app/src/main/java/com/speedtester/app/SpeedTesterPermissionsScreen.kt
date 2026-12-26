@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 internal data class SpeedPermissionStatus(
     val precise: Boolean, val approximate: Boolean, val locationEnabled: Boolean,
     val wifiState: Boolean, val networkState: Boolean, val internet: Boolean, val phoneState: Boolean,
+    val localNetwork: Boolean = true,
 ) {
     val wifiIdentityAvailable: Boolean get() = precise && locationEnabled
 }
@@ -41,7 +42,8 @@ internal fun readSpeedPermissions(context: Context): SpeedPermissionStatus =
         wifiState = permissionGranted(context, Manifest.permission.ACCESS_WIFI_STATE),
         networkState = permissionGranted(context, Manifest.permission.ACCESS_NETWORK_STATE),
         internet = permissionGranted(context, Manifest.permission.INTERNET),
-        phoneState = permissionGranted(context, Manifest.permission.READ_PHONE_STATE)
+        phoneState = permissionGranted(context, Manifest.permission.READ_PHONE_STATE),
+        localNetwork = LocalNetworkAccess.allowed(context),
     )
 
 @Composable
@@ -101,6 +103,11 @@ internal fun SpeedTesterPermissionsScreen(context: Context, modifier: Modifier =
                 PermissionStatusRow("Phone state", status.phoneState, "Allow cellular network technology and signal details.")
                 Button(onClick = { request.launch(arrayOf(Manifest.permission.READ_PHONE_STATE)) }, enabled = !status.phoneState,
                     modifier = Modifier.padding(horizontal = 16.dp)) { Text("Grant phone access") }
+                if (LocalNetworkAccess.exists()) {
+                    PermissionStatusRow("Local network", status.localNetwork, "Check whether your router answers in a quality test.")
+                    Button(onClick = { request.launch(arrayOf(LocalNetworkAccess.PERMISSION)) }, enabled = !status.localNetwork,
+                        modifier = Modifier.padding(horizontal = 16.dp)) { Text("Allow local network") }
+                }
                 PermissionStatusRow("Wi-Fi state", status.wifiState, "Read Wi-Fi connection and signal information.")
                 PermissionStatusRow("Network state", status.networkState, "Detect connection changes during tests.")
                 PermissionStatusRow("Internet", status.internet, "Download and upload to selected test servers.")
