@@ -75,8 +75,8 @@ class ThroughputReportTest {
     @Test fun csvExportsDataThroughput() {
         val csv = SpeedHistoryCsv.export(listOf(TestResult("d", 101.0, 40.0, 5, 1.0, "s", downloadData = 87.0, uploadData = 34.5)))
         val lines = csv.split("\r\n").filter { it.isNotEmpty() }
-        assertTrue(lines[0].endsWith("download_data_mbps,upload_data_mbps"))
-        assertTrue(lines[1].endsWith(",87.0,34.5"))
+        assertTrue(lines[0].endsWith("download_data_mbps,upload_data_mbps,data_used_bytes"))
+        assertTrue(lines[1].endsWith(",87.0,34.5,0"))
     }
 
     @Test fun engineReportsMeasuredPayloadAndKeepsDiagnosticTrim() {
@@ -85,6 +85,6 @@ class ThroughputReportTest {
         assertTrue(engine.contains("ThroughputReport.trimmedMbps(windowPoints) ?: steady"))
         assertTrue(engine.contains("val headline = ThroughputReport.payloadRate(steady)"))
         assertTrue(engine.contains("samples, probeFailures.get(), probeAttempts.get(), steady)"))
-        assertTrue(engine.contains("down.dataMbps, up.dataMbps)"))
+        assertTrue(engine.contains("down.dataMbps, up.dataMbps, down.bytes + up.bytes)"))
     }
 }
