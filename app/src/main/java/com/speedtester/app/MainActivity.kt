@@ -510,46 +510,67 @@ private fun SpeedTesterApp(context: Context) {
                 )
             },
             bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    NavigationBarItem(
-                        selected = activeTab == 0,
-                        onClick = { activeTab = 0; showUpdateDetails = false },
-                        icon = { Icon(Icons.Default.Speed, contentDescription = "Speed test") },
-                        label = { Text("Speed") },
-                    )
-                    NavigationBarItem(
-                        selected = activeTab == 10,
-                        onClick = { activeTab = 10; showUpdateDetails = false },
-                        icon = { Icon(Icons.Default.Timeline, contentDescription = "Network Quality") },
-                        label = { Text("Quality") },
-                        alwaysShowLabel = true,
-                    )
-                    NavigationBarItem(
-                        selected = activeTab == 5,
-                        onClick = { activeTab = 5; showUpdateDetails = false },
-                        icon = { Icon(Icons.Default.Wifi, contentDescription = "Wi-Fi Analyser") },
-                        label = { Text("Wi-Fi") },
-                        alwaysShowLabel = true,
-                    )
-                    NavigationBarItem(
-                        selected = activeTab != 0 && activeTab != 10 && activeTab != 5,
-                        onClick = { activeTab = 3; showUpdateDetails = false },
-                        icon = { dev.n2k02.updater.N2K02UpdateBadgedIcon(updateStatus) { Icon(Icons.Default.Settings, "Settings") } },
-                        label = { Text("Settings") },
-                    )
-                    NavigationBarItem(
-                        selected = false,
-                        onClick = {
-                            // Preserve an explicit cancellation event before stopping work.
-                            if (testing) logDiagnostic("SPEED_TEST_CANCELLED_BY_QUIT")
-                            scope.cancel()
-                            LiveUpdater.controller.cancel()
-                            (context as? ComponentActivity)?.finishAndRemoveTask()
-                        },
-                        icon = { Icon(Icons.Default.PowerSettingsNew, contentDescription = "Quit") },
-                        label = { Text("Quit") },
-                        alwaysShowLabel = true,
-                    )
+                Column {
+                    // Always in reach, also on small screens where the page itself scrolls.
+                    if (activeTab == 0) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        if (testing) OutlinedButton(
+                            onClick = {
+                                logDiagnostic("SPEED_TEST_STOPPED")
+                                runningTest?.cancel()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(58.dp),
+                        ) {
+                            Icon(Icons.Default.Stop, null); Spacer(Modifier.width(6.dp))
+                            Text("STOP TEST", fontWeight = FontWeight.Bold)
+                        } else Button(
+                            onClick = askOrStart, enabled = selectedServerLive != null,
+                            modifier = Modifier.fillMaxWidth().height(58.dp),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp))
+                            Text(if (selectedServerLive == null) "FINDING A SERVER…" else "START TEST", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        NavigationBarItem(
+                            selected = activeTab == 0,
+                            onClick = { activeTab = 0; showUpdateDetails = false },
+                            icon = { Icon(Icons.Default.Speed, contentDescription = "Speed test") },
+                            label = { Text("Speed") },
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == 10,
+                            onClick = { activeTab = 10; showUpdateDetails = false },
+                            icon = { Icon(Icons.Default.Timeline, contentDescription = "Network Quality") },
+                            label = { Text("Quality") },
+                            alwaysShowLabel = true,
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == 5,
+                            onClick = { activeTab = 5; showUpdateDetails = false },
+                            icon = { Icon(Icons.Default.Wifi, contentDescription = "Wi-Fi Analyser") },
+                            label = { Text("Wi-Fi") },
+                            alwaysShowLabel = true,
+                        )
+                        NavigationBarItem(
+                            selected = activeTab != 0 && activeTab != 10 && activeTab != 5,
+                            onClick = { activeTab = 3; showUpdateDetails = false },
+                            icon = { dev.n2k02.updater.N2K02UpdateBadgedIcon(updateStatus) { Icon(Icons.Default.Settings, "Settings") } },
+                            label = { Text("Settings") },
+                        )
+                        NavigationBarItem(
+                            selected = false,
+                            onClick = {
+                                // Preserve an explicit cancellation event before stopping work.
+                                if (testing) logDiagnostic("SPEED_TEST_CANCELLED_BY_QUIT")
+                                scope.cancel()
+                                LiveUpdater.controller.cancel()
+                                (context as? ComponentActivity)?.finishAndRemoveTask()
+                            },
+                            icon = { Icon(Icons.Default.PowerSettingsNew, contentDescription = "Quit") },
+                            label = { Text("Quit") },
+                            alwaysShowLabel = true,
+                        )
+                    }
                 }
             }, containerColor = MaterialTheme.colorScheme.background
         ) { padding ->
@@ -680,22 +701,6 @@ private fun SpeedTesterApp(context: Context) {
                                             } ?: "—", style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold)
                                     }
-                                }
-                                if (testing) OutlinedButton(
-                                    onClick = {
-                                        logDiagnostic("SPEED_TEST_STOPPED")
-                                        runningTest?.cancel()
-                                    },
-                                    modifier = Modifier.fillMaxWidth().height(58.dp),
-                                ) {
-                                    Icon(Icons.Default.Stop, null); Spacer(Modifier.width(6.dp))
-                                    Text("STOP TEST", fontWeight = FontWeight.Bold)
-                                } else Button(
-                                    onClick = askOrStart, enabled = selectedServerLive != null,
-                                    modifier = Modifier.fillMaxWidth().height(58.dp),
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp))
-                                    Text(if (selectedServerLive == null) "FINDING A SERVER…" else "START TEST", fontWeight = FontWeight.Bold)
                                 }
                                 if (testing) { Spacer(Modifier.height(8.dp)); LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
                                 error?.let { Spacer(Modifier.height(8.dp)); Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
