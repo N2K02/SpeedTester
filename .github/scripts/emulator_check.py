@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Uses the release build of SpeedTester, including one real speed test.
+
+Covers what unit tests can't: start-up of the shrunk build, stopping a test, a full measurement
+against a listed server, the question before mobile data is used, and every page.
+"""
+import sys
+import time
+
+from emulator import (CheckFailed, alive, back, install, launch, nodes, ok, run, screenshot, sdk, see, shell, tap,
+                      texts, wait_for)
+
+PACKAGE = "com.speedtester.app"
+START = "START TEST"
+
+
+def swipe(up=True):
+    shell("input swipe 540 1700 540 700 300" if up else "input swipe 540 700 540 1900 200")
+    time.sleep(1)
+
+
+def where(text):
+    def find():
+        hits = [n for n in nodes() if n[0] == text]
+        return hits and hits[0]
+    return wait_for(f"found {text!r}", find, 60)
+
+
+def awake():
+    return "KEEP_SCREEN_ON" in shell("dumpsys window windows")
+
+
+def starts():
+    """release build starts and finds a server by itself"""
+    install(sys.argv[1], PACKAGE)
+    shell(f"am start -W -n {PACKAGE}/.MainActivity")
+    time.sleep(4)
+    alive(PACKAGE)
+    screenshot("1-first-start")
+    if sdk() >= 37 and "ACCESS_LOCAL_NETWORK" not in shell(f"dumpsys package {PACKAGE}"):
+        raise CheckFailed("local network permission is not requested by the app")
+    where(START)
+    screenshot("2-home")
+
+
+def stops():
+    """a running test keeps the screen on and can be stopped"""
+    _, x, y = where(START)
+    shell(f"input tap {x} {y}")
+    wait_for("the screen stays on during a test", awake, 10)
+    screenshot("3-testing")
+    # The gauge keeps moving, so the screen can't be read; the Stop button takes Start's place.
+    shell(f"input tap {x} {y}")
+    see("Test stopped", 20)
+    if awake():
+        raise CheckFailed("the screen is kept on after the test")
+    ok("the screen may turn off again")
+
+
+def measures():
+    """a full test ends with a saved result and an explanation"""
+    _, x, y = where(START)
+    shell(f"input tap {x} {y}")
+    time.sleep(20)
+    screenshot("4-measuring")
+    see("Test complete", 120)
+    screenshot("5-result")
+    swipe()
+    see("What this means")
+    screenshot("6-explained")
+    swipe(False)
+
+
+def asks():
+    """mobile data is only used after asking"""
+    shell("svc wifi disable")
+    time.sleep(8)
+    tap(START, timeout=40)
+    see("Test on mobile data?")
+    screenshot("7-mobile-data")
+    tap("Cancel")
+    shell("svc wifi enable")
+    time.sleep(6)
+    where(START)
+
+
+def pages():
+    """every page opens, and Back leads to where it came from"""
+    tap("Settings", last=True)
+    tap("Automation")
+    see("Choose the server")
+    screenshot("8-automation")
+    back()
+    tap("Test history")
+    time.sleep(2)
+    screenshot("9-history")
+    back()
+    tap("Permissions")
+    see("Permission status")
+    swipe()
+    if sdk() >= 37:
+        see("Local network")
+    screenshot("10-permissions")
+    back()
+    tap("About & updates")
+    time.sleep(3)
+    screenshot("11-updates")
+    back()
+    see("Manage your speed tests")
+    tap("Quality", last=True)
+    time.sleep(3)
+    screenshot("12-quality")
+    tap("Wi-Fi", last=True)
+    time.sleep(3)
+    screenshot("13-wifi")
+    tap("Speed", last=True)
+    shell("cmd uimode night yes")
+    time.sleep(3)
+    screenshot("14-dark")
+    shell("cmd uimode night no")
+    time.sleep(2)
+
+
+if __name__ == "__main__":
+    run(PACKAGE, [starts, stops, measures, asks, pages])

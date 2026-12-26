@@ -259,7 +259,8 @@ private fun DetailLine(label: String, value: String) {
 @Composable
 internal fun SpeedTestResultDetails(
     result: TestResult, back: () -> Unit, share: () -> Unit,
-    delete: () -> Unit, modifier: Modifier = Modifier
+    delete: () -> Unit, modifier: Modifier = Modifier,
+    findings: List<SpeedInsight.Finding> = emptyList(),
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     LazyColumn(modifier.fillMaxSize(),
@@ -288,6 +289,7 @@ internal fun SpeedTestResultDetails(
                 SummaryMetrics(result)
             }
         }
+        if (findings.isNotEmpty()) item { SpeedInsightCard(findings) }
         item {
             DetailsCard("Latency details") {
                 DetailLine("TCP ping", if (result.ping < 0) "—" else result.ping.toString() + " ms")
@@ -309,6 +311,7 @@ internal fun SpeedTestResultDetails(
                     DetailLine("Link speed", result.wifiLink)
                     DetailLine("Frequency / band", result.wifiFrequency)
                 }
+                DetailLine("Data used", DataUse.text(result.dataUsedBytes))
                 DetailLine("Connection note", result.connectionNote)
             }
         }

@@ -14,7 +14,10 @@ A lightweight Android network diagnostics toolkit (minSdk 26) built with Kotlin 
 - Quick, Standard, and Detailed diagnostic profiles with timeouts and low-data HEAD requests
 - Network Quality CPU time, elapsed duration, and approximate app-level network traffic readings; no periodic monitoring
 - Network Quality service endpoint reachability does not guarantee gaming, streaming, or messaging quality, and TCP failures are not packet loss
-- Manual tests only; no continuous background polling
+- **What this means:** each result is compared with your earlier ones on the same network, with the most likely cause when it is slower (signal, band, server, busy hours, delay under load). It learns from the history on the phone and sends nothing.
+- **Automation (Settings):** picks the server that gave the best results on this network, shortens tests on mobile data, asks before using it, and can start a test when the app opens on Wi-Fi
+- A running test can be stopped, keeps the screen on, and the data it used is saved with the result
+- Tests run only while the app is open; no continuous background polling
 
 ## Build
 Requires JDK 17+, Android SDK platform 35+, and Gradle 8.13+.

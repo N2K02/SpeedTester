@@ -24,7 +24,8 @@ internal object HistoryJsonCodec {
                 o.optString("connectionNote", ""),
                 o.optString("discoveryStatus", "Not recorded"), o.optLong("discoveryMs", -1),
                 o.optString("wifiSsid", "Unavailable"), o.optString("wifiBssid", "Unavailable"),
-                o.optDouble("downloadData", 0.0).safe(), o.optDouble("uploadData", 0.0).safe()
+                o.optDouble("downloadData", 0.0).safe(), o.optDouble("uploadData", 0.0).safe(),
+                o.optLong("dataUsedBytes", 0L).coerceAtLeast(0L)
             )
         }
     }
@@ -44,7 +45,7 @@ internal object HistoryJsonCodec {
                 .put("wifiLink", x.wifiLink).put("wifiFrequency", x.wifiFrequency)
                 .put("connectionNote", x.connectionNote).put("discoveryStatus", x.discoveryStatus)
                 .put("discoveryMs", x.discoveryMs).put("wifiSsid", x.wifiSsid)
-                .put("wifiBssid", x.wifiBssid))
+                .put("wifiBssid", x.wifiBssid).put("dataUsedBytes", x.dataUsedBytes))
         }
     }
 }

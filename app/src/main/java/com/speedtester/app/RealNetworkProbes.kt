@@ -73,11 +73,14 @@ object RealNetworkProbes {
         }
     }
 
-    suspend fun gateway(gatewayIp: String?): RealProbeResult {
+    suspend fun gateway(gatewayIp: String?, localNetworkAllowed: Boolean = true): RealProbeResult {
         val ip = gatewayIp?.takeIf { it.isNotEmpty() &&
             Regex("[0-9a-fA-F:.]{2,60}").matches(it) }
             ?: return RealProbeResult("gateway", "Gateway ICMP",
                 RealProbeState.UNAVAILABLE, "No valid gateway address or route is available.")
+        // Without the permission no reply can arrive, which says nothing about the router.
+        if (!localNetworkAllowed) return RealProbeResult("gateway", "Gateway ICMP",
+            RealProbeState.UNAVAILABLE, LocalNetworkAccess.BLOCKED)
         val response = ping(listOf(ip)) ?: return RealProbeResult("gateway", "Gateway ICMP",
             RealProbeState.UNAVAILABLE, "ICMP ping utility unavailable or blocked on this Android device.")
         return RealProbeResult("gateway", "Gateway ICMP",
