@@ -7,7 +7,7 @@ against a listed server, the question before mobile data is used, and every page
 import sys
 import time
 
-from emulator import (CheckFailed, alive, back, install, launch, nodes, ok, run, screenshot, sdk, see, shell, tap,
+from emulator import (CheckFailed, alive, back, focused, install, launch, nodes, ok, run, screenshot, sdk, see, shell, tap,
                       texts, wait_for)
 
 PACKAGE = "com.speedtester.app"
@@ -45,7 +45,9 @@ def starts():
 
 def stops():
     """a running test keeps the screen on and can be stopped"""
-    _, x, y = where(START)
+    global START_PLACE
+    START_PLACE = where(START)
+    _, x, y = START_PLACE
     shell(f"input tap {x} {y}")
     wait_for("the screen stays on during a test", awake, 10)
     screenshot("3-testing")
@@ -82,6 +84,44 @@ def asks():
     shell("svc wifi enable")
     time.sleep(6)
     where(START)
+
+
+def vibrates():
+    """a tap gives light vibration through the shared theme"""
+    def seen():
+        return shell("dumpsys vibrator_manager", check=False).count(PACKAGE)
+    before = seen()
+    tap("Settings", last=True)
+    if seen() <= before:
+        print(shell("dumpsys vibrator_manager", check=False)[:6000])
+        raise CheckFailed("the tap did not vibrate")
+    ok("the tap vibrated")
+    tap("Speed", last=True)
+
+
+def tile():
+    """the Quick Settings tile opens the app and starts a test, also after Android ended the app"""
+    component = f"{PACKAGE}/.TestTileService"
+    shell(f"cmd statusbar add-tile {component}")
+    for ended in (False, True):
+        shell("input keyevent KEYCODE_HOME")
+        time.sleep(2)
+        if ended:
+            shell(f"am kill {PACKAGE}")
+            time.sleep(2)
+        shell("cmd statusbar expand-settings")
+        time.sleep(3)
+        screenshot("15-tile")
+        shell(f"cmd statusbar click-tile {component}")
+        wait_for("the tile opens the app", lambda: focused(PACKAGE), 20)
+        wait_for("the tile starts a test", awake, 60)
+        screenshot("16-tile-test")
+        # The Stop button sits where Start was.
+        _, x, y = START_PLACE
+        shell(f"input tap {x} {y}")
+        see("Test stopped", 20)
+    if awake():
+        raise CheckFailed("a second test started by itself")
 
 
 def pages():
@@ -122,4 +162,4 @@ def pages():
 
 
 if __name__ == "__main__":
-    run(PACKAGE, [starts, stops, measures, asks, pages])
+    run(PACKAGE, [starts, vibrates, stops, measures, tile, asks, pages])
