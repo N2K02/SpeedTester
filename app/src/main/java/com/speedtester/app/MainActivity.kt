@@ -108,13 +108,20 @@ private fun formatHistoryDate(raw: String): String {
 data class TestResult(val date: String, val download: Double, val upload: Double, val ping: Long, val jitter: Double, val server: String, val downloadAverage: Double = 0.0, val downloadPeak: Double = 0.0, val uploadAverage: Double = 0.0, val uploadPeak: Double = 0.0, val loadedPing: Long = -1L, val loadedJitter: Double = 0.0, val failedProbes: Int = 0, val probeCount: Int = 0, val networkType: String = "Unknown", val internetAvailable: Boolean = false, val wifiSignal: String = "—", val wifiQuality: String = "—", val wifiLink: String = "—", val wifiFrequency: String = "—", val connectionNote: String = "", val discoveryStatus: String = "Not recorded", val discoveryMs: Long = -1L, val wifiSsid: String = "Unavailable", val wifiBssid: String = "Unavailable", val downloadData: Double = 0.0, val uploadData: Double = 0.0, val dataUsedBytes: Long = 0L)
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); LiveUpdater.init(this); AppLog.init(applicationContext); setContent { SpeedTesterApp(this) } }
-    override fun onResume() { super.onResume(); LiveUpdater.onResume(this) }
+    /** The Quick Settings tile asked for a test that hasn't started yet. */
+    private var testWanted by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); LiveUpdater.init(this); AppLog.init(applicationContext); setContent { SpeedTesterApp(this, testWanted) { testWanted = false } } }
+    override fun onResume() {
+        super.onResume()
+        LiveUpdater.onResume(this)
+        if (TestRequest.fromTile.take(android.os.SystemClock.elapsedRealtime())) testWanted = true
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SpeedTesterApp(context: Context) {
+private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled: () -> Unit) {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("speedtester", Context.MODE_PRIVATE) }
     val automation = remember { AutomationSettings(prefs) }
@@ -145,7 +152,8 @@ private fun SpeedTesterApp(context: Context) {
     }
     // If permission was granted earlier, start locating straight away so the map can open on the user.
     LaunchedEffect(Unit) { requestDeviceLocation(context, onDeviceLocation) }
-    LaunchedEffect(Unit) {
+    var discoveryRound by remember { mutableIntStateOf(0) }
+    LaunchedEffect(discoveryRound) {
         serversLoading = true
         serversError = ""
         serverDiscoveryStatus = "Discovering Mauritius servers…"
@@ -443,6 +451,20 @@ private fun SpeedTesterApp(context: Context) {
             openedTest = true
             val onWifi = withContext(Dispatchers.IO) { readNetworkInfo(context).type } == "Wi-Fi"
             if (automation.testOnOpen && onWifi && !isMetered(context)) startTest()
+        }
+    }
+    // From the Quick Settings tile: same path as the Start button, so mobile data is still asked about.
+    var searchedAgain by remember { mutableStateOf(false) }
+    LaunchedEffect(testWanted, selectedServerLive != null, serversLoading, serversError) {
+        if (!testWanted) return@LaunchedEffect
+        activeTab = 0
+        showUpdateDetails = false
+        selectedHistory = null
+        when (TileStart.next(testing, selectedServerLive != null, !serversLoading && serversError.isNotEmpty(), searchedAgain)) {
+            TileStart.START -> { openedTest = true; searchedAgain = false; onTestHandled(); askOrStart() }
+            TileStart.SEARCH_AGAIN -> { searchedAgain = true; discoveryRound++ }
+            TileStart.GIVE_UP -> { searchedAgain = false; onTestHandled() }
+            TileStart.WAIT -> Unit
         }
     }
     BackHandler(enabled = activeTab == 10) { activeTab = 0 }
@@ -953,6 +975,12 @@ private fun SpeedTesterApp(context: Context) {
                             supportingContent = { Text("Server choice, mobile data and tests that start by themselves") },
                             leadingContent = { Icon(Icons.Default.AutoAwesome, null) },
                             modifier = Modifier.clickable { activeTab = 11; showUpdateDetails = false },
+                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) androidx.compose.material3.ListItem(
+                            headlineContent = { Text("Quick Settings tile") },
+                            supportingContent = { Text("Add a tile that opens the app and starts a test") },
+                            leadingContent = { Icon(Icons.Default.Speed, null) },
+                            modifier = Modifier.clickable { TestTileService.requestAdd(context) },
                         )
                         androidx.compose.material3.ListItem(
                             headlineContent = { Text("Permissions") },
