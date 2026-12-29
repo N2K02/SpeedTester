@@ -12,26 +12,36 @@ import android.os.SystemClock
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
+import java.util.UUID
 
 /**
- * The tile's wish for a test. It stays inside the app's own process: with an extra on the launch
- * intent, any other app could start tests and use up data.
+ * The tile's wish for a test, tied to the launch that the tile itself asked for. The tap makes a
+ * random one-time key that only that launch carries. When the unlock is cancelled the launch never
+ * happens, so opening the app some other way finds no key and starts nothing. Other apps can't
+ * start tests and use up data either: they can't know the key.
  */
-internal class TestRequest {
-    private var askedAt = NONE
+internal class TestRequest(private val newKey: () -> String = { UUID.randomUUID().toString() }) {
+    private var key: String? = null
+    private var askedAt = 0L
 
-    fun ask(now: Long) { askedAt = now }
+    /** The key to send along with the launch. A new tap replaces an unanswered one. */
+    @Synchronized
+    fun ask(now: Long): String = newKey().also { key = it; askedAt = now }
 
-    /** True once per tap, and only soon after it: an unlock that was cancelled must not start a test later. */
-    fun take(now: Long): Boolean {
-        val fresh = askedAt != NONE && now - askedAt in 0..VALID_MS
-        askedAt = NONE
-        return fresh
+    /**
+     * True once per tap, for the launch with the tap's key and only soon after it. Any other launch
+     * leaves the wish alone: the app can come to the front by itself just before the tile's launch.
+     */
+    @Synchronized
+    fun take(launchKey: String?, now: Long): Boolean {
+        if (launchKey == null || launchKey != key) return false
+        key = null
+        return now - askedAt in 0..VALID_MS
     }
 
     companion object {
         const val VALID_MS = 60_000L
-        private const val NONE = -1L
+        const val EXTRA_KEY = "com.speedtester.app.TILE_KEY"
         val fromTile = TestRequest()
     }
 }
@@ -67,8 +77,8 @@ class TestTileService : TileService() {
     @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
-        TestRequest.fromTile.ask(SystemClock.elapsedRealtime())
         val intent = Intent(this, MainActivity::class.java)
+            .putExtra(TestRequest.EXTRA_KEY, TestRequest.fromTile.ask(SystemClock.elapsedRealtime()))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         // On a locked phone Android asks to unlock first.
         if (Build.VERSION.SDK_INT >= 34) {

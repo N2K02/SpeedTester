@@ -99,6 +99,18 @@ def vibrates():
     tap("Speed", last=True)
 
 
+def stop_test():
+    """Stops a test that the tile started. The Stop button sits where Start was."""
+    _, x, y = START_PLACE
+    # The first touch can still land on the closing Quick Settings panel or the unlock animation.
+    for _ in range(3):
+        shell(f"input tap {x} {y}")
+        time.sleep(3)
+        if not awake():
+            break
+    see("Test stopped", 20)
+
+
 def tile():
     """the Quick Settings tile opens the app and starts a test, also after Android ended the app"""
     component = f"{PACKAGE}/.TestTileService"
@@ -116,12 +128,75 @@ def tile():
         wait_for("the tile opens the app", lambda: focused(PACKAGE), 20)
         wait_for("the tile starts a test", awake, 60)
         screenshot("16-tile-test")
-        # The Stop button sits where Start was.
-        _, x, y = START_PLACE
-        shell(f"input tap {x} {y}")
-        see("Test stopped", 20)
+        stop_test()
     if awake():
         raise CheckFailed("a second test started by itself")
+
+
+def unlock(pin):
+    """Turns the screen off and on, then opens the lock screen with the PIN."""
+    shell("input keyevent KEYCODE_SLEEP")
+    time.sleep(2)
+    shell("input keyevent KEYCODE_WAKEUP")
+    time.sleep(1)
+    shell("wm dismiss-keyguard")
+    time.sleep(2)
+    shell(f"input text {pin}")
+    shell("input keyevent KEYCODE_ENTER")
+    wait_for("the phone is unlocked", lambda: not locked(), 20)
+
+
+def locked():
+    return "mDreamingLockscreen=true" in shell("dumpsys window")
+
+
+def locked_tile():
+    """on a locked phone the tile waits for the unlock, and a cancelled unlock starts nothing later"""
+    pin = "1234"
+    shell(f"locksettings set-pin {pin}; settings put secure lock_screen_lock_after_timeout 0")
+    try:
+        for cancelled in (True, False):
+            shell("input keyevent KEYCODE_HOME")
+            time.sleep(1)
+            shell("input keyevent KEYCODE_SLEEP")
+            time.sleep(3)
+            shell("input keyevent KEYCODE_WAKEUP")
+            wait_for("the phone is locked", locked, 20)
+            shell("cmd statusbar expand-settings")
+            time.sleep(3)
+            # A real touch: the shell's own click does nothing on a locked phone.
+            tap("Speed test")
+            tapped = time.time()
+            see("Enter PIN")
+            screenshot(f"17-asks-to-unlock-{'cancelled' if cancelled else 'accepted'}")
+            if cancelled:
+                back()
+                wait_for("the unlock is cancelled", lambda: locked() and "Enter PIN" not in texts(), 10)
+                unlock(pin)
+                time.sleep(2)
+                if focused(PACKAGE):
+                    raise CheckFailed("the unlock wasn't cancelled, so this checks nothing")
+                shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+                wait_for("the app is opened from its icon", lambda: focused(PACKAGE), 20)
+                opened = time.time() - tapped
+                print(f"      opened {opened:.0f} s after the tap")
+                if opened > 55:
+                    raise CheckFailed("too slow: the old version would have forgotten the tap by now")
+                for _ in range(15):
+                    if awake():
+                        screenshot("18-unwanted-test")
+                        raise CheckFailed("a test started though its unlock was cancelled")
+                    time.sleep(1)
+                where(START)
+                ok("no test starts by itself")
+            else:
+                shell(f"input text {pin}")
+                shell("input keyevent KEYCODE_ENTER")
+                wait_for("the tile opens the app after the unlock", lambda: focused(PACKAGE) and not locked(), 20)
+                wait_for("the tile starts a test", awake, 60)
+                stop_test()
+    finally:
+        shell(f"locksettings clear --old {pin}", check=False)
 
 
 def pages():
@@ -162,4 +237,4 @@ def pages():
 
 
 if __name__ == "__main__":
-    run(PACKAGE, [starts, vibrates, stops, measures, tile, asks, pages])
+    run(PACKAGE, [starts, vibrates, stops, measures, tile, locked_tile, asks, pages])

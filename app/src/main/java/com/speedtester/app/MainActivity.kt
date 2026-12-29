@@ -111,11 +111,19 @@ class MainActivity : ComponentActivity() {
     /** The Quick Settings tile asked for a test that hasn't started yet. */
     private var testWanted by mutableStateOf(false)
 
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); LiveUpdater.init(this); AppLog.init(applicationContext); setContent { SpeedTesterApp(this, testWanted) { testWanted = false } } }
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); LiveUpdater.init(this); AppLog.init(applicationContext); takeTileRequest(intent); setContent { SpeedTesterApp(this, testWanted) { testWanted = false } } }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeTileRequest(intent)
+    }
+    private fun takeTileRequest(intent: Intent?) {
+        // Another app can send an intent with contents that can't be read here.
+        val key = runCatching { intent?.getStringExtra(TestRequest.EXTRA_KEY) }.getOrNull()
+        if (TestRequest.fromTile.take(key, android.os.SystemClock.elapsedRealtime())) testWanted = true
+    }
     override fun onResume() {
         super.onResume()
         LiveUpdater.onResume(this)
-        if (TestRequest.fromTile.take(android.os.SystemClock.elapsedRealtime())) testWanted = true
     }
 }
 
