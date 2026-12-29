@@ -186,7 +186,14 @@ def locked_tile():
                 wait_for("the tile opens the app after the unlock", lambda: focused(PACKAGE) and not locked(), 20)
                 wait_for("the tile starts a test", awake, 60)
                 _, x, y = START_PLACE
-                shell(f"input tap {x} {y}")
+
+                def stop():
+                    # The first touch can still fall into the unlock animation.
+                    if awake():
+                        shell(f"input tap {x} {y}")
+                        time.sleep(3)
+                    return not awake()
+                wait_for("the test is stopped", stop, 25)
                 see("Test stopped", 20)
     finally:
         shell(f"locksettings clear --old {pin}", check=False)
