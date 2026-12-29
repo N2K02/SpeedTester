@@ -4,6 +4,7 @@
 Covers what unit tests can't: start-up of the shrunk build, stopping a test, a full measurement
 against a listed server, the question before mobile data is used, and every page.
 """
+import re
 import sys
 import time
 
@@ -124,6 +125,79 @@ def tile():
         raise CheckFailed("a second test started by itself")
 
 
+def unlock(pin):
+    """Turns the screen off and on, then opens the lock screen with the PIN."""
+    shell("input keyevent KEYCODE_SLEEP")
+    time.sleep(2)
+    shell("input keyevent KEYCODE_WAKEUP")
+    time.sleep(1)
+    shell("wm dismiss-keyguard")
+    time.sleep(2)
+    shell(f"input text {pin}")
+    shell("input keyevent KEYCODE_ENTER")
+    wait_for("the phone is unlocked", lambda: not locked(), 20)
+
+
+def locked():
+    state = re.search(r"KeyguardServiceDelegate[\s\S]*?showing=(true|false)", shell("dumpsys window policy"))
+    if not state:
+        raise CheckFailed("can't tell whether the phone is locked")
+    return state.group(1) == "true"
+
+
+def locked_tile():
+    """on a locked phone the tile waits for the unlock, and a cancelled unlock starts nothing later"""
+    component = f"{PACKAGE}/.TestTileService"
+    pin = "1234"
+    shell(f"locksettings set-pin {pin}; settings put secure lock_screen_lock_after_timeout 0")
+    try:
+        for cancelled in (True, False):
+            shell("input keyevent KEYCODE_HOME")
+            time.sleep(1)
+            shell("input keyevent KEYCODE_SLEEP")
+            time.sleep(3)
+            shell("input keyevent KEYCODE_WAKEUP")
+            wait_for("the phone is locked", locked, 20)
+            shell("cmd statusbar expand-settings")
+            time.sleep(3)
+            shell(f"cmd statusbar click-tile {component}")
+            tapped = time.time()
+            time.sleep(3)
+            screenshot(f"17-asks-to-unlock-{'cancelled' if cancelled else 'accepted'}")
+            if focused(PACKAGE) and not locked():
+                raise CheckFailed("the tile did not ask to unlock first")
+            if cancelled:
+                back()
+                back()
+                unlock(pin)
+                time.sleep(2)
+                if focused(PACKAGE):
+                    raise CheckFailed("the unlock wasn't cancelled, so this checks nothing")
+                shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+                wait_for("the app is opened from its icon", lambda: focused(PACKAGE), 20)
+                opened = time.time() - tapped
+                print(f"      opened {opened:.0f} s after the tap")
+                if opened > 55:
+                    raise CheckFailed("too slow: the old version would have forgotten the tap by now")
+                for _ in range(15):
+                    if awake():
+                        screenshot("18-unwanted-test")
+                        raise CheckFailed("a test started though its unlock was cancelled")
+                    time.sleep(1)
+                where(START)
+                ok("no test starts by itself")
+            else:
+                shell(f"input text {pin}")
+                shell("input keyevent KEYCODE_ENTER")
+                wait_for("the tile opens the app after the unlock", lambda: focused(PACKAGE) and not locked(), 20)
+                wait_for("the tile starts a test", awake, 60)
+                _, x, y = START_PLACE
+                shell(f"input tap {x} {y}")
+                see("Test stopped", 20)
+    finally:
+        shell(f"locksettings clear --old {pin}", check=False)
+
+
 def pages():
     """every page opens, and Back leads to where it came from"""
     tap("Settings", last=True)
@@ -162,4 +236,4 @@ def pages():
 
 
 if __name__ == "__main__":
-    run(PACKAGE, [starts, vibrates, stops, measures, tile, asks, pages])
+    run(PACKAGE, [starts, vibrates, stops, measures, tile, locked_tile, asks, pages])
