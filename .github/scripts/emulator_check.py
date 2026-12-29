@@ -99,6 +99,18 @@ def vibrates():
     tap("Speed", last=True)
 
 
+def stop_test():
+    """Stops a test that the tile started. The Stop button sits where Start was."""
+    _, x, y = START_PLACE
+    # The first touch can still land on the closing Quick Settings panel or the unlock animation.
+    for _ in range(3):
+        shell(f"input tap {x} {y}")
+        time.sleep(3)
+        if not awake():
+            break
+    see("Test stopped", 20)
+
+
 def tile():
     """the Quick Settings tile opens the app and starts a test, also after Android ended the app"""
     component = f"{PACKAGE}/.TestTileService"
@@ -116,10 +128,7 @@ def tile():
         wait_for("the tile opens the app", lambda: focused(PACKAGE), 20)
         wait_for("the tile starts a test", awake, 60)
         screenshot("16-tile-test")
-        # The Stop button sits where Start was.
-        _, x, y = START_PLACE
-        shell(f"input tap {x} {y}")
-        see("Test stopped", 20)
+        stop_test()
     if awake():
         raise CheckFailed("a second test started by itself")
 
@@ -185,16 +194,7 @@ def locked_tile():
                 shell("input keyevent KEYCODE_ENTER")
                 wait_for("the tile opens the app after the unlock", lambda: focused(PACKAGE) and not locked(), 20)
                 wait_for("the tile starts a test", awake, 60)
-                _, x, y = START_PLACE
-
-                def stop():
-                    # The first touch can still fall into the unlock animation.
-                    if awake():
-                        shell(f"input tap {x} {y}")
-                        time.sleep(3)
-                    return not awake()
-                wait_for("the test is stopped", stop, 25)
-                see("Test stopped", 20)
+                stop_test()
     finally:
         shell(f"locksettings clear --old {pin}", check=False)
 
