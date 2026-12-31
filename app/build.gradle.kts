@@ -72,7 +72,7 @@ dependencies {
 
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-        implementation("dev.n2k02:updater:0.1.54")
+        implementation("dev.n2k02:updater:0.1.0-exp-15094e780544")
 }
 
  
@@ -91,6 +91,8 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         }
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
+            // This one reviewed immutable updater is admitted only with the checksum gate below.
+            if (version == "0.1.0-exp-15094e780544") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -120,8 +122,8 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
                 .mapNotNull { it.moduleVersion }
             val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
                 .associate { it.name to it.version }
-            check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.54")) {
-                "$name resolved shared packages $shared; expected published theme 0.1.21 and updater 0.1.54."
+            check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-15094e780544")) {
+                "$name resolved shared packages $shared; expected published theme 0.1.21 and updater 0.1.0-exp-15094e780544."
             }
             val versions = selected.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
@@ -225,3 +227,39 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyNetworkCoreArtifact)
 }
 
+
+// Independently read back the reviewed staged/signed/R8 tested publication (run 53038115974).
+val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdaterArtifact") {
+    group = "verification"
+    description = "Require the reviewed immutable updater AAR and exact NetworkCore dependency edge"
+    doLast {
+        val updaterVersion = "0.1.0-exp-15094e780544"
+        val networkCoreVersion = "0.1.0-exp-306c8ac99a78"
+        val artifact = configurations.detachedConfiguration(
+            dependencies.create("dev.n2k02:updater:$updaterVersion@aar")
+        ).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(digest == "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1") {
+            "Shared updater experimental AAR checksum mismatch"
+        }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val graph = configurations.getByName(name).incoming.resolutionResult
+            val updater = graph.allComponents.mapNotNull { it.moduleVersion }
+                .filter { it.group == "dev.n2k02" && it.name == "updater" }.map { it.version }.toSet()
+            check(updater == setOf(updaterVersion)) { "$name selected unexpected shared updater $updater" }
+            if (name.endsWith("RuntimeClasspath")) {
+                val edges = graph.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
+                    .filter { it.from.moduleVersion?.group == "dev.n2k02" && it.from.moduleVersion?.name == "updater" }
+                    .filter { it.requested is org.gradle.api.artifacts.component.ModuleComponentSelector }
+                    .map { it.requested as org.gradle.api.artifacts.component.ModuleComponentSelector }
+                    .filter { it.group == "dev.n2k02" && it.module == "networkcore" }.map { it.version }.toSet()
+                check(edges == setOf(networkCoreVersion)) { "$name updater requested unexpected NetworkCore $edges" }
+            }
+        }
+        println("Verified exact experimental updater AAR and transitive NetworkCore dependency edge")
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyExperimentalUpdaterArtifact)
+}
