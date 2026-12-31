@@ -6,7 +6,7 @@ against a listed server, the question before mobile data is used, and every page
 """
 import sys
 import subprocess
-from reliability import baseline, ui_variant, quit_app, tap_target
+from reliability import baseline, ui_variant, quit_app, tap_target, keeps_screen_on
 from emulator import OUT
 import time
 
@@ -30,7 +30,7 @@ def where(text):
 
 
 def awake():
-    return "KEEP_SCREEN_ON" in shell("dumpsys window windows")
+    return keeps_screen_on(PACKAGE)
 
 
 def starts():

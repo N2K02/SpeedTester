@@ -81,6 +81,39 @@ def focus():
     return active_package(shell("dumpsys activity activities"), "topResumedActivity")[0]
 
 
+def app_windows(text, pkg):
+    """Only current WindowManager records for the tested package count."""
+    blocks = re.split(r"(?m)^\s*Window #\d+ ", text)
+    if len(blocks) < 2:
+        raise AssertionError("window dump contained no current window records")
+    found = []
+    for block in blocks[1:]:
+        match = re.match(r"Window\{\S+\s+u\d+\s+([^\s}/]+)(?:/[^\s}]+)?\}", block)
+        if match and match.group(1) == pkg:
+            found.append(block)
+    return found
+
+
+def app_keeps_screen_on(text, pkg):
+    for block in app_windows(text, pkg):
+        # fl= is the current LayoutParams flag set, not historical window text.
+        flags = re.findall(r"(?m)^\s*fl=([^\n]*)", block)
+        if any(re.search(r"\bKEEP_SCREEN_ON\b", flag) for flag in flags):
+            return True
+    return False
+
+
+def keeps_screen_on(pkg):
+    return app_keeps_screen_on(shell("dumpsys window windows"), pkg)
+
+
+def app_activity_in_task(text, pkg):
+    if "ACTIVITY MANAGER ACTIVITIES" not in text:
+        raise AssertionError("activity dump unavailable")
+    return any(re.search(r"(?:^|\s)" + re.escape(pkg) + r"/[^\s}]+", record) for record in
+               re.findall(r"(?m)^\s*\*?\s*Hist\s+#\d+:\s*ActivityRecord\{([^\n]+)", text))
+
+
 def service(pkg, name):
     text = shell("dumpsys activity services " + pkg)
     return any("ServiceRecord{" in line and (pkg + "/." + name in line or pkg + "/" + pkg + "." + name in line)
@@ -143,10 +176,16 @@ def quit_app(pkg, out, services=(), jobs=(), point=None, wake_check=False):
         return bool(current) and current != pkg and not any(
             service(pkg, name) for name in services) and not any(job(pkg, name) for name in jobs)
     wait(stopped, "Quit did not leave app and stop owned resources", 45)
+    def no_own_activity():
+        return not app_windows(shell("dumpsys window windows"), pkg) and not app_activity_in_task(
+            shell("dumpsys activity activities"), pkg)
     if wake_check:
-        assert "KEEP_SCREEN_ON" not in shell("dumpsys window windows"), "test left screen-on flag"
+        wait(lambda: not keeps_screen_on(pkg) and no_own_activity(),
+             "app-owned window/task/screen-on flag remained after Quit", 30)
     for _ in range(10):
         assert stopped(), "app resources restarted after Quit"
+        if wake_check:
+            assert not keeps_screen_on(pkg) and no_own_activity(), "app activity or screen-on flag returned after Quit"
         time.sleep(1)
     crash = adb("logcat", "-b", "crash", "-d")
     assert "Process: " + pkg not in crash, "crash during scenario"
