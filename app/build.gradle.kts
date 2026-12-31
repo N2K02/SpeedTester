@@ -70,7 +70,7 @@ dependencies {
 
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-        implementation("dev.n2k02:updater:0.1.52")
+        implementation("dev.n2k02:updater:0.1.54")
 }
 
  
@@ -118,8 +118,8 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
                 .mapNotNull { it.moduleVersion }
             val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
                 .associate { it.name to it.version }
-            check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.52")) {
-                "$name resolved shared packages $shared; expected published theme 0.1.21 and updater 0.1.52."
+            check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.54")) {
+                "$name resolved shared packages $shared; expected published theme 0.1.21 and updater 0.1.54."
             }
             val versions = selected.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
