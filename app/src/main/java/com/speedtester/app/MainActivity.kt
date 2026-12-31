@@ -1699,7 +1699,6 @@ private object SpeedEngine {
             val end = lastAt
             val total = lastBytes
             val failedWorkers = (targetStreams - workers.count { !it.isCompleted }).coerceAtLeast(0)
-            val sustainedPeak = ThroughputReport.sustainedPeak(windowPoints, fallback = 0.0)
             transfers.stop()
             workers.forEach { it.cancel() }
             probeWorker.cancelAndJoin()
@@ -1724,18 +1723,20 @@ private object SpeedEngine {
             if (failedWorkers * 2 >= targetStreams) error("$label: too many transfer streams failed")
             onLog("$label requests: completed=${successfulRequests.get()}, errors=${errors.get()}, missing workers=$failedWorkers/$targetStreams, launched=$launched, measured bytes=$total")
             if (failedWorkers > 0 || errors.get() > 0) onLog("$label warning: some transfer requests failed")
-            if (!ThroughputReport.stable(windowPoints)) onLog("$label warning: throughput remained variable")
+            val report = ThroughputReport.summarize(windowPoints)
+            onLog("$label throughput window engine: " + if (report.usedRust) "rust" else "kotlin")
+            if (!report.stable) onLog("$label warning: throughput remained variable")
             val samples = synchronized(latency) { latency.toList() }
             onLog(label + " concurrent loaded latency probes: " + samples.size + "/" + probeAttempts.get())
             if (samples.isEmpty()) onLog("$label warning: loaded latency unavailable; no successful TCP probes")
             // Trimmed rates are useful diagnostics, but do not discard slow intervals from the headline.
-            val trimmed = ThroughputReport.trimmedMbps(windowPoints) ?: steady
+            val trimmed = report.trimmedMbps ?: steady
             val headline = ThroughputReport.payloadRate(steady)
             onLog(label + " result: data throughput " + "%.2f".format(java.util.Locale.US, steady) +
                 " Mbps, trimmed " + "%.2f".format(java.util.Locale.US, trimmed) +
                 " Mbps, measured headline " +
                 "%.2f".format(java.util.Locale.US, headline) + " Mbps")
-            Phase(headline, ThroughputReport.payloadRate(average), ThroughputReport.payloadRate(maxOf(sustainedPeak, steady)), total, seconds,
+            Phase(headline, ThroughputReport.payloadRate(average), ThroughputReport.payloadRate(maxOf(report.sustainedPeak, steady)), total, seconds,
                 samples, probeFailures.get(), probeAttempts.get(), steady)
         } finally {
             transfers.stop()

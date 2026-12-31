@@ -44,6 +44,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
+      - uses: ./.github/actions/throughput-rust
 
       - name: Configure APK build channel
         run: |
@@ -165,6 +166,20 @@ jobs:
             --out "${APK_NAME:-$APP-$VERSION}.apk" $APK_INPUT
           rm -rf "$K"
           "$BT/apksigner" verify --verbose --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
+
+      - name: Verify signed native payload size and 16 KiB APK alignment
+        run: |
+          set -euo pipefail
+          apk="${APK_NAME:-$APP-$VERSION}.apk"
+          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -c -P 16 4 "$apk"
+          python3 .github/scripts/test_verify_rust_apk.py
+          python3 .github/scripts/verify_rust_apk.py "$apk" --out "$RUNNER_TEMP/rust-apk-size.json"
+      - name: Preserve native package measurements
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-size
+          path: ${{ runner.temp }}/rust-apk-size.json
 
       - name: Upload APK (workflow artifact)
         uses: actions/upload-artifact@v7

@@ -26,6 +26,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
+      - uses: ./.github/actions/throughput-rust
       - name: Build the release APK and sign it with a throwaway key
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
@@ -66,9 +67,19 @@ jobs:
           done
           if [ $ready = 0 ]; then tail -60 "$RUNNER_TEMP/emulator.log"; df -h "$HOME"; exit 1; fi
           "$SDK/platform-tools/adb" shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; input keyevent 82"
+      - name: Fetch and verify the current stable APK for comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/fetch_stable_for_baseline.sh "$RUNNER_TEMP/stable.apk" "$RUNNER_TEMP/stable-release.json"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"; BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/stable.apk"
+
       - name: Use the app
         env:
           CHECK_OUT: ${{ runner.temp }}/emulator-out
+          STABLE_APK: ${{ runner.temp }}/stable.apk
+          STABLE_RELEASE_METADATA: ${{ runner.temp }}/stable-release.json
         run: python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
       - name: Keep screenshots and log
         if: always()

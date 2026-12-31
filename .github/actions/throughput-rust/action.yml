@@ -1,0 +1,15 @@
+name: Prepare pinned Rust throughput builds and native tests
+description: Install exact Android cross targets and NDK, run Rust tests and prepare host JNI parity benchmark
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install 1.101.0 --profile minimal
+        rustup target add --toolchain 1.101.0 aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+        sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"
+        yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+        "$sdk/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' >/dev/null
+        bash native/throughput/build.sh host "$RUNNER_TEMP/speedtester-host-native" "$RUNNER_TEMP/speedtester-host-cargo"
+        echo "SPEEDTESTER_NATIVE_TEST_LIB_DIR=$RUNNER_TEMP/speedtester-host-native" >> "$GITHUB_ENV"

@@ -5,12 +5,16 @@ Covers what unit tests can't: start-up of the shrunk build, stopping a test, a f
 against a listed server, the question before mobile data is used, and every page.
 """
 import sys
+import os
+import hashlib
+import json
+from pathlib import Path
 import subprocess
 from reliability import baseline, ui_variant, quit_app, tap_target, keeps_screen_on
 from emulator import OUT
 import time
 
-from emulator import (CheckFailed, alive, back, focused, install, launch, nodes, ok, run, screenshot, sdk, see, shell, tap,
+from emulator import (CheckFailed, adb, alive, back, focused, install, launch, nodes, ok, run, screenshot, sdk, see, shell, tap,
                       texts, wait_for)
 
 PACKAGE = "com.speedtester.app"
@@ -46,6 +50,21 @@ def starts():
     screenshot("2-home")
     baseline(PACKAGE, PACKAGE + "/.MainActivity", OUT)
     where(START)
+    comparison = Path(OUT, "apk-comparison.json")
+    stable = os.environ.get("STABLE_APK")
+    if stable:
+        stable_apk = Path(stable)
+        candidate = Path(sys.argv[1])
+        release = json.loads(Path(os.environ["STABLE_RELEASE_METADATA"]).read_text())
+        with stable_apk.open("rb") as source:
+            stable_digest = hashlib.file_digest(source, "sha256").hexdigest()
+        comparison.write_text(json.dumps({
+            "stable_tag": release["tag_name"],
+            "stable_sha256": stable_digest,
+            "stable_apk_bytes": stable_apk.stat().st_size,
+            "candidate_apk_bytes": candidate.stat().st_size,
+            "scope": "same-emulator stable and candidate APK startup/PSS; candidate signed with the CI throwaway key"
+        }, indent=2) + "\n")
 
 
 def stops():
@@ -66,11 +85,19 @@ def stops():
 
 def measures():
     """a full test ends with a saved result and an explanation"""
+    pid = alive(PACKAGE).strip()
+    # Clear only this disposable emulator's logs before the actual full test.
+    adb("logcat", "-c")
     _, x, y = where(START)
     shell(f"input tap {x} {y}")
     time.sleep(20)
     screenshot("4-measuring")
     see("Test complete", 120)
+    log = adb("logcat", "--pid=" + pid, "-d", "-s", "SpeedTester-SPEED:D", "*:S")
+    for label in ("Downloading", "Uploading"):
+        if not any(label in line and "throughput window engine: rust" in line for line in log.splitlines()):
+            raise CheckFailed(f"{label} completed without evidence of the Rust summary backend")
+    ok("actual download and upload used Rust summaries in the shrunk release")
     screenshot("5-result")
     swipe()
     see("What this means")
@@ -241,9 +268,25 @@ def pages():
     time.sleep(2)
 
 
+def stable_baseline():
+    """Measure the verified stable build on this emulator before installing the Rust candidate."""
+    stable = os.environ.get("STABLE_APK")
+    if not stable:
+        print("No optional stable APK supplied for local run", flush=True)
+        return
+    install(stable, PACKAGE)
+    shell(f"am start -W -n {PACKAGE}/.MainActivity")
+    where(START)
+    baseline(PACKAGE, PACKAGE + "/.MainActivity", Path(OUT, "stable"))
+    where(START)
+    ok("published stable APK started successfully on the same emulator")
+
+
 if __name__ == "__main__":
     subprocess.check_call([sys.executable, ".github/scripts/test_reliability.py"])
-    run(PACKAGE, [starts, vibrates, stops, measures, tile, locked_tile, asks, pages])
+    subprocess.check_call([sys.executable, ".github/scripts/test_verify_rust_apk.py"])
+    run(PACKAGE, [stable_baseline, starts, vibrates, stops, measures, tile, locked_tile, asks, pages]
+        if os.environ.get("STABLE_APK") else [starts, vibrates, stops, measures, tile, locked_tile, asks, pages])
     ui_variant(PACKAGE, OUT, "Quit")
     quit_point = tap_target(PACKAGE, "Quit")
     _, x, y = where(START)

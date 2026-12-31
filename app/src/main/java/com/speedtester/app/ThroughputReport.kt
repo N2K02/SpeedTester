@@ -10,6 +10,16 @@ internal object ThroughputReport {
     const val MIN_WINDOWS = 5
 
     data class Point(val nanos: Long, val bytes: Long)
+    data class Summary(val stable: Boolean, val sustainedPeak: Double, val trimmedMbps: Double?, val usedRust: Boolean)
+
+    /** Both backends receive identical frozen payload/time samples. The headline stays in Kotlin. */
+    fun summarize(points: List<Point>, native: (List<Point>) -> Summary? = NativeThroughput::summarize): Summary =
+        native(points) ?: summarizeKotlin(points)
+
+    internal fun summarizeKotlin(points: List<Point>): Summary {
+        val rates = windowRates(points)
+        return Summary(stable(points), rates.maxOrNull() ?: 0.0, trimmedRates(rates), usedRust = false)
+    }
 
     fun payloadRate(payloadMbps: Double): Double =
         if (!payloadMbps.isFinite() || payloadMbps <= 0.0) 0.0 else payloadMbps
@@ -53,8 +63,11 @@ internal object ThroughputReport {
         windowRates(points).maxOrNull() ?: payloadRate(fallback)
 
     /** Trimmed mean of sliding-window rates, or null when too few windows exist to trim fairly. */
-    fun trimmedMbps(points: List<Point>, windowNanos: Long = WINDOW_NANOS): Double? {
-        val rates = windowRates(points, windowNanos).filter { it.isFinite() }.sorted()
+    fun trimmedMbps(points: List<Point>, windowNanos: Long = WINDOW_NANOS): Double? =
+        trimmedRates(windowRates(points, windowNanos))
+
+    private fun trimmedRates(windowRates: List<Double>): Double? {
+        val rates = windowRates.filter { it.isFinite() }.sorted()
         if (rates.size < MIN_WINDOWS) return null
         val low = (rates.size * DROP_SLOWEST).toInt()
         val high = (rates.size * DROP_FASTEST).toInt()
