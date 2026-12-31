@@ -105,6 +105,20 @@ def measures():
     swipe(False)
 
 
+def arne_manual_consent():
+    """Release build loads ARNE JNI; no mobile probe starts by opening or cancelling."""
+    tap("ARNE link comparison")
+    see("Start Wi-Fi test")
+    tap("Mobile data only")
+    see("Allow mobile & start")
+    screenshot("arne-mobile-consent")
+    tap("Close")
+    where(START)
+    if awake():
+        raise CheckFailed("ARNE starts a test before explicit consent")
+    ok("ARNE native JNI loads and manual consent/cancel works in release")
+
+
 def asks():
     """mobile data is only used after asking"""
     shell("svc wifi disable")
@@ -285,8 +299,8 @@ def stable_baseline():
 if __name__ == "__main__":
     subprocess.check_call([sys.executable, ".github/scripts/test_reliability.py"])
     subprocess.check_call([sys.executable, ".github/scripts/test_verify_rust_apk.py"])
-    run(PACKAGE, [stable_baseline, starts, vibrates, stops, measures, tile, locked_tile, asks, pages]
-        if os.environ.get("STABLE_APK") else [starts, vibrates, stops, measures, tile, locked_tile, asks, pages])
+    run(PACKAGE, [stable_baseline, starts, vibrates, stops, measures, tile, locked_tile, asks, arne_manual_consent, pages]
+        if os.environ.get("STABLE_APK") else [starts, vibrates, stops, measures, tile, locked_tile, asks, arne_manual_consent, pages])
     ui_variant(PACKAGE, OUT, "Quit")
     quit_point = tap_target(PACKAGE, "Quit")
     _, x, y = where(START)

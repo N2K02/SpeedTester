@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.Internal
@@ -178,3 +180,48 @@ tasks.withType<Test>().configureEach {
         testLogging.showStandardStreams = true
     }
 }
+
+// Immutable official package: NetworkCore push 53019132120, publication job 164170281968.
+// Verify fetched AAR digest and four ABI/classpath gates before assembling.
+val arneVersion = "0.1.0-exp-306c8ac99a78"
+val arneSha256 = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+require(Regex("0\\.1\\.0-exp-[a-f0-9]{12}").matches(arneVersion)) {
+    "ARNE requires a published immutable experimental version"
+}
+require(Regex("[a-f0-9]{64}").matches(arneSha256)) { "ARNE requires the verified AAR SHA-256" }
+dependencies { implementation("dev.n2k02:networkcore:" + arneVersion) }
+
+val verifyNetworkCoreArtifact by tasks.registering {
+    group = "verification"
+    doLast {
+        val exact = configurations.detachedConfiguration(
+            dependencies.create("dev.n2k02:networkcore:" + arneVersion + "@aar")
+        ).apply { isTransitive = false }.singleFile
+        val messageDigest = MessageDigest.getInstance("SHA-256")
+        exact.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n > 0) messageDigest.update(buffer, 0, n)
+            }
+        }
+        val actual = messageDigest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(actual == arneSha256) { "NetworkCore AAR checksum mismatch" }
+        ZipFile(exact).use { aar ->
+            for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"))
+                check(aar.getEntry("jni/" + abi + "/libn2k02_network_jni.so") != null) { "NetworkCore ABI missing: " + abi }
+        }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val selected = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }
+                .filter { it.group == "dev.n2k02" && it.name == "networkcore" }
+                .map { it.version }.toSet()
+            check(selected == setOf(arneVersion)) { "Unexpected resolved NetworkCore version in " + name }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyNetworkCoreArtifact)
+}
+

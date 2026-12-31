@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.*
 import dev.n2k02.theme.N2K02Theme
+import dev.n2k02.networkcore.MeasurementLease
 import androidx.compose.foundation.clickable
 import dev.n2k02.updater.hasPendingUpdate
 import androidx.compose.runtime.collectAsState
@@ -300,8 +301,9 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
     var selectedHistory by remember { mutableStateOf<TestResult?>(null) }
     var runningTest by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var askMobileData by remember { mutableStateOf(false) }
+    var arneEndpoint by remember { mutableStateOf<java.net.URI?>(null) }
     val startTest: () -> Unit = {
-        if (!testing) {
+        if (!testing && arneEndpoint == null) {
             gaugeLiveMbps = 0f
             gaugeUpload = false; liveDownloadMbps = 0f; liveUploadMbps = 0f; downloadPhaseMbps = null; uploadPhaseMbps = null; testing = true; error = null; progress = 0f; loggedPhase = ""; livePing = -1L; liveJitter = 0.0; downloadAverage = 0.0; downloadPeak = 0.0; uploadAverage = 0.0; uploadPeak = 0.0; loadedPing = -1L; loadedJitter = 0.0; failedProbes = 0; probeCount = 0; downloadSamples.clear(); uploadSamples.clear(); status = "Preparing test…"; activityLog.clear(); activityLog.add("Validating Mauritius Ookla server"); activityLog.add("Preparing HTTPS throughput and latency probes"); activityLog.add("Directory: " + endpoint.trim()); while (activityLog.size > 8) activityLog.removeAt(0)
                                 logDiagnostic("========== SPEED TEST START ==========")
@@ -445,7 +447,9 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
         }
     }
     val askOrStart: () -> Unit = {
-        if (automation.askOnMetered && isMetered(context)) { askMobileData = true } else { startTest() }
+        if (arneEndpoint == null) {
+            if (automation.askOnMetered && isMetered(context)) { askMobileData = true } else { startTest() }
+        }
     }
     // A dark screen slows the radio down and would spoil the measurement.
     val view = androidx.compose.ui.platform.LocalView.current
@@ -483,6 +487,10 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
     BackHandler(enabled = activeTab == 3 && showUpdateDetails) { showUpdateDetails = false }
     BackHandler(enabled = activeTab == 1 || activeTab == 2) { activeTab = 3 }
     N2K02Theme {
+        arneEndpoint?.let { endpoint ->
+            ArneLinkTestDialog(context, endpoint, lifecycleOwner.lifecycle,
+                onDismiss = { arneEndpoint = null }, onLog = { message -> logDiagnostic(message) })
+        }
         if (askMobileData) MobileDataQuestion(
             estimateMb = DataUse.estimateMb(history, netInfo.type, automation.shortOnMetered),
             start = { askAgain -> askMobileData = false; automation.askOnMetered = askAgain; startTest() },
@@ -552,12 +560,25 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                         ) {
                             Icon(Icons.Default.Stop, null); Spacer(Modifier.width(6.dp))
                             Text("STOP TEST", fontWeight = FontWeight.Bold)
-                        } else Button(
-                            onClick = askOrStart, enabled = selectedServerLive != null,
-                            modifier = Modifier.fillMaxWidth().height(58.dp),
-                        ) {
-                            Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp))
-                            Text(if (selectedServerLive == null) "FINDING A SERVER…" else "START TEST", fontWeight = FontWeight.Bold)
+                        } else Column {
+                            Button(
+                                onClick = askOrStart, enabled = selectedServerLive != null,
+                                modifier = Modifier.fillMaxWidth().height(58.dp),
+                            ) {
+                                Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp))
+                                Text(if (selectedServerLive == null) "FINDING A SERVER…" else "START TEST", fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(
+                                onClick = {
+                                    selectedServerLive?.let { server ->
+                                        runCatching { SpeedEngine.arneEndpoint(server) }
+                                            .onSuccess { arneEndpoint = it }
+                                            .onFailure { error = "Selected ARNE test endpoint unavailable" }
+                                    }
+                                },
+                                enabled = selectedServerLive != null && MeasurementLease.available,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(if (MeasurementLease.available) "ARNE link comparison" else "ARNE unavailable") }
                         }
                     }
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
@@ -1457,6 +1478,8 @@ private object SpeedEngine {
             ?: raw.host ?: error("The selected Ookla server URL is invalid")
         return java.net.URI(raw.scheme, raw.userInfo, host, raw.port, raw.path, raw.query, raw.fragment)
     }
+
+    fun arneEndpoint(server: NdtServerCandidate): java.net.URI = transferUri(server)
 
     suspend fun discoverCandidates(): List<NdtServerCandidate> = withContext(Dispatchers.IO) {
         // Search terms improve coverage, but the local country-code check is authoritative.
