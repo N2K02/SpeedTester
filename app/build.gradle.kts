@@ -58,8 +58,8 @@ dependencies {
 }
 
 dependencies {
-    implementation("dev.n2k02:theme:0.1.20")
-        implementation("dev.n2k02:updater:0.1.49")
+    implementation("dev.n2k02:theme:0.1.21")
+        implementation("dev.n2k02:updater:0.1.52")
 }
 
  
@@ -103,9 +103,14 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
     doLast {
         val expected = "1.6.0-alpha03"
         for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
-            val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
+            val selected = configurations.getByName(name).incoming.resolutionResult.allComponents
                 .mapNotNull { it.moduleVersion }
-                .filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
+            val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
+                .associate { it.name to it.version }
+            check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.52")) {
+                "$name resolved shared packages $shared; expected published theme 0.1.21 and updater 0.1.52."
+            }
+            val versions = selected.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
                 "$name resolved Material3 $versions; expected $expected. Review expressive ABI before changing the pin."
             }
