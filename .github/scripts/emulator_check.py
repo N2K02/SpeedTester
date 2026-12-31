@@ -5,6 +5,7 @@ Covers what unit tests can't: start-up of the shrunk build, stopping a test, a f
 against a listed server, the question before mobile data is used, and every page.
 """
 import sys
+import subprocess
 from reliability import baseline, ui_variant, quit_app, tap_target
 from emulator import OUT
 import time
@@ -241,6 +242,7 @@ def pages():
 
 
 if __name__ == "__main__":
+    subprocess.check_call([sys.executable, ".github/scripts/test_reliability.py"])
     run(PACKAGE, [starts, vibrates, stops, measures, tile, locked_tile, asks, pages])
     ui_variant(PACKAGE, OUT, "Quit")
     quit_point = tap_target(PACKAGE, "Quit")
