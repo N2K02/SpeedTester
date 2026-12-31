@@ -1,0 +1,217 @@
+"""Release emulator reliability evidence; measurements are observational, not battery estimates."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+
+def adb(*args, binary=False):
+    out = subprocess.check_output(["adb", *args], timeout=90)
+    return out if binary else out.decode(errors="replace").strip()
+
+
+def shell(command):
+    return adb("shell", command)
+
+
+def screenshot(out, name):
+    out.mkdir(parents=True, exist_ok=True)
+    (out / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+
+
+def wait(probe, label, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if probe():
+            return
+        time.sleep(1)
+    raise AssertionError(label)
+
+
+def pss(pkg):
+    info = shell("dumpsys meminfo " + pkg)
+    match = re.search(r"TOTAL PSS:\s*(\d+)", info) or re.search(r"^\s*TOTAL\s+(\d+)", info, re.M)
+    return int(match.group(1)) if match else None
+
+
+def baseline(pkg, component, out, action=None):
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    samples = []
+    for _ in range(3):
+        shell("am force-stop " + pkg)
+        assert not shell("pidof " + pkg + " || true"), "process still running before cold start"
+        launch = shell("am start -W -n " + component + (" -a " + action if action else ""))
+        assert "Status: ok" in launch, launch
+        assert "LaunchState:" not in launch or "LaunchState: COLD" in launch, launch
+        total = re.search(r"^TotalTime:\s*(\d+)", launch, re.M)
+        assert total and int(total.group(1)) > 0, launch
+        time.sleep(5)
+        value = pss(pkg)
+        assert value is not None and value > 0, "no valid PSS reading"
+        samples.append({"startup_total_ms": int(total.group(1)), "pss_kib_at_5s": value})
+    metadata = {k: shell("getprop " + k) for k in ("ro.build.fingerprint", "ro.build.version.sdk", "ro.product.cpu.abi")}
+    (out / "startup-baseline.json").write_text(json.dumps({
+        "package": pkg, "component": component, "device": metadata,
+        "display": shell("wm size; wm density"), "font_scale": shell("settings get system font_scale"),
+        "samples": samples, "scope": "cold launches of the installed release build; no performance threshold"
+    }, indent=2) + "\n")
+
+
+def active_package(text, field):
+    """Use only the explicitly current/resumed component, never history or substring matches."""
+    records = re.findall(r"^\s*" + re.escape(field) + r"\s*[:=]\s*(.+)$", text, re.M)
+    packages = set()
+    for record in records:
+        match = re.search(r"(?:^|\s)([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)/[^\s}]+", record)
+        if match:
+            packages.add(match.group(1))
+    return (next(iter(packages)) if len(packages) == 1 else None), bool(records)
+
+
+def focus():
+    # 'dumpsys window windows' can omit the global current focus record on newer APIs.
+    # Null or ambiguous current focus is transitional, never proof of successful Quit.
+    package, found = active_package(shell("dumpsys window"), "mCurrentFocus")
+    if found:
+        return package
+    return active_package(shell("dumpsys activity activities"), "topResumedActivity")[0]
+
+
+def app_windows(text, pkg):
+    """Only current WindowManager records for the tested package count."""
+    blocks = re.split(r"(?m)^\s*Window #\d+ ", text)
+    if len(blocks) < 2:
+        raise AssertionError("window dump contained no current window records")
+    found = []
+    for block in blocks[1:]:
+        match = re.match(r"Window\{\S+\s+u\d+\s+([^\s}/]+)(?:/[^\s}]+)?\}", block)
+        if match and match.group(1) == pkg:
+            found.append(block)
+    return found
+
+
+def app_keeps_screen_on(text, pkg):
+    for block in app_windows(text, pkg):
+        # fl= is the current LayoutParams flag set, not historical window text.
+        flags = re.findall(r"(?m)^\s*fl=([^\n]*)", block)
+        if any(re.search(r"\bKEEP_SCREEN_ON\b", flag) for flag in flags):
+            return True
+    return False
+
+
+def keeps_screen_on(pkg):
+    return app_keeps_screen_on(shell("dumpsys window windows"), pkg)
+
+
+def app_activity_in_task(text, pkg):
+    if "ACTIVITY MANAGER ACTIVITIES" not in text:
+        raise AssertionError("activity dump unavailable")
+    return any(re.search(r"(?:^|\s)" + re.escape(pkg) + r"/[^\s}]+", record) for record in
+               re.findall(r"(?m)^\s*\*?\s*Hist\s+#\d+:\s*ActivityRecord\{([^\n]+)", text))
+
+
+def service(pkg, name):
+    text = shell("dumpsys activity services " + pkg)
+    return any("ServiceRecord{" in line and (pkg + "/." + name in line or pkg + "/" + pkg + "." + name in line)
+               for line in text.splitlines())
+
+
+def job(pkg, name):
+    text = shell("dumpsys jobscheduler")
+    return any(re.match(r"\s*JOB #", line) and pkg + "/" in line and name in line for line in text.splitlines())
+
+
+def tap_target(pkg, label):
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        try:
+            shell("rm -f /sdcard/reliability.xml; uiautomator dump /sdcard/reliability.xml")
+            root = ET.fromstring(shell("cat /sdcard/reliability.xml"))
+            hits = [n for n in root.iter("node") if n.get("package") == pkg
+                    and label in (n.get("text"), n.get("content-desc"))]
+            if hits:
+                x1, y1, x2, y2 = map(int, re.findall(r"\d+", hits[-1].get("bounds")))
+                assert x2 > x1 and y2 > y1, "empty control"
+                return ((x1 + x2) // 2, (y1 + y2) // 2)
+        except (subprocess.CalledProcessError, ET.ParseError):
+            pass
+        time.sleep(1)
+    raise AssertionError("missing control " + label)
+
+
+def ui_variant(pkg, out, label):
+    """Actual dark/large-font screenshot and accessible named control, then restore settings."""
+    out = Path(out)
+    old_scale = shell("settings get system font_scale")
+    try:
+        shell("cmd uimode night yes")
+        shell("settings put system font_scale 1.3")
+        time.sleep(5)
+        wait(lambda: focus() == pkg, "activity left foreground after configuration change", 45)
+        tap_target(pkg, label)  # Find, do not activate.
+        screenshot(out, "dark-large-font")
+    finally:
+        shell("settings " + ("delete system font_scale" if old_scale == "null" else "put system font_scale " + old_scale))
+        shell("cmd uimode night no")
+        time.sleep(4)
+        wait(lambda: focus() == pkg, "activity did not return after restoring settings", 45)
+
+
+def quit_app(pkg, out, services=(), jobs=(), point=None, wake_check=False):
+    """Tap the actual Quit affordance. Never force-stop to fake successful cleanup."""
+    out = Path(out)
+    wait(lambda: focus() == pkg, "app not in foreground before Quit", 30)
+    for name in services:
+        assert service(pkg, name), "missing service before Quit: " + name
+    x, y = point or tap_target(pkg, "Quit")
+    screenshot(out, "before-quit")
+    before = pss(pkg)
+    shell(f"input tap {x} {y}")
+    def stopped():
+        current = focus()
+        return bool(current) and current != pkg and not any(
+            service(pkg, name) for name in services) and not any(job(pkg, name) for name in jobs)
+    wait(stopped, "Quit did not leave app and stop owned resources", 45)
+    def no_own_activity():
+        return not app_windows(shell("dumpsys window windows"), pkg) and not app_activity_in_task(
+            shell("dumpsys activity activities"), pkg)
+    if wake_check:
+        wait(lambda: not keeps_screen_on(pkg) and no_own_activity(),
+             "app-owned window/task/screen-on flag remained after Quit", 30)
+    for _ in range(10):
+        assert stopped(), "app resources restarted after Quit"
+        if wake_check:
+            assert not keeps_screen_on(pkg) and no_own_activity(), "app activity or screen-on flag returned after Quit"
+        time.sleep(1)
+    crash = adb("logcat", "-b", "crash", "-d")
+    assert "Process: " + pkg not in crash, "crash during scenario"
+    screenshot(out, "after-quit")
+    (out / "quit-baseline.json").write_text(json.dumps({
+        "package": pkg, "pre_quit_pss_kib": before, "post_quit_pss_kib": pss(pkg),
+        "process_cached": bool(shell("pidof " + pkg + " || true")),
+        "stopped_services": list(services), "absent_jobs": list(jobs), "observed_no_restart_seconds": 10
+    }, indent=2) + "\n")
+    print("PASS: actual Quit and ten-second cleanup observation", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=("baseline", "quit", "ui"))
+    parser.add_argument("package")
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--component")
+    parser.add_argument("--action")
+    parser.add_argument("--service", action="append", default=[])
+    parser.add_argument("--job", action="append", default=[])
+    parser.add_argument("--label", default="Quit")
+    args = parser.parse_args()
+    if args.mode == "baseline":
+        baseline(args.package, args.component, args.output, args.action)
+    elif args.mode == "ui":
+        ui_variant(args.package, args.output, args.label)
+    else:
+        quit_app(args.package, args.output, args.service, args.job)
