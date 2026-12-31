@@ -28,3 +28,17 @@ Java_com_speedtester_app_NativeThroughput_summarizeNative(JNIEnv *env, jobject r
     if (output != NULL) (*env)->SetDoubleArrayRegion(env, output, 0, 3, summary);
     return output;
 }
+
+extern int32_t speedtester_adaptive_plan(int32_t target, int64_t elapsed_ms, double previous,
+    bool has_previous, double latest, bool upload, int32_t active, int32_t launched,
+    int32_t max_launches, int32_t plateau);
+
+JNIEXPORT jint JNICALL
+Java_com_speedtester_app_NativeThroughput_adaptivePlanNative(JNIEnv *env, jobject receiver,
+    jint target, jlong elapsed, jdouble previous, jboolean has_previous,
+    jdouble latest, jboolean upload, jint active, jint launched, jint max_launches, jint plateau) {
+    (void)env;
+    (void)receiver;
+    return (jint)speedtester_adaptive_plan(target, elapsed, previous, has_previous == JNI_TRUE,
+        latest, upload == JNI_TRUE, active, launched, max_launches, plateau);
+}

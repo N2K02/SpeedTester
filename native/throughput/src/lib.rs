@@ -123,9 +123,57 @@ pub unsafe extern "C" fn speedtester_summarize(input: *const i64, len: usize, ou
     true
 }
 
+/// Pure per-second adaptive ramp decision. Bounded inputs keep the FFI result
+/// compact. No socket ownership, per-packet JNI, allocations or network policy.
+pub fn adaptive_plan(target: i32, elapsed_ms: i64, previous: f64, has_previous: bool,
+                     latest: f64, upload: bool, active: i32, launched: i32,
+                     max_launches: i32, plateau: i32) -> Option<i32> {
+    if !(0..=16).contains(&target) || elapsed_ms < 0 ||
+        !(0..=20).contains(&active) || !(0..=20).contains(&launched) ||
+        !(0..=20).contains(&max_launches) || active > launched || !(0..=20).contains(&plateau) {
+        return None;
+    }
+    let growing = !has_previous || previous <= 0.0 || latest >= previous * 1.10;
+    let minimum = if upload { 8 } else { 12 };
+    let add = if target >= 16 || elapsed_ms >= 6_000 || !latest.is_finite() || latest <= 0.0 {
+        0
+    } else if target < minimum || growing {
+        4.min(16 - target)
+    } else { 0 };
+    let replacements = if elapsed_ms < 6_000 {
+        (target + add - active).max(0).min((max_launches - launched).max(0))
+    } else { 0 };
+    let next_plateau = if replacements == 0 && latest > 0.0 { plateau + 1 } else { 0 };
+    let settled = replacements == 0 && add == 0 && (elapsed_ms >= 6_000 ||
+        (latest.is_finite() && latest > 0.0 && next_plateau >= 2));
+    Some(add | (replacements << 8) | (next_plateau << 16) | ((settled as i32) << 24))
+}
+
+#[no_mangle]
+pub extern "C" fn speedtester_adaptive_plan(target: i32, elapsed_ms: i64, previous: f64,
+    has_previous: bool, latest: f64, upload: bool, active: i32, launched: i32,
+    max_launches: i32, plateau: i32) -> i32 {
+    adaptive_plan(target, elapsed_ms, previous, has_previous, latest, upload, active,
+        launched, max_launches, plateau).unwrap_or(-1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ramp_plan_boundaries_and_replacement_budget() {
+        // Four active workers -> eight, no plateau before new workers warm up.
+        assert_eq!(adaptive_plan(4, 1000, 50.0, true, 50.0, false, 4, 4, 20, 0), Some(4 | (4 << 8)));
+        // Flat upload plateau settles only after two observations.
+        assert_eq!(adaptive_plan(8, 3000, 100.0, true, 100.0, true, 8, 8, 20, 1), Some((2 << 16) | (1 << 24)));
+        // Stalled workers cannot exceed their lifetime launch budget.
+        assert_eq!(adaptive_plan(16, 4000, 20.0, true, 0.0, false, 10, 19, 20, 1), Some(1 << 8));
+        assert_eq!(adaptive_plan(16, 6000, 20.0, true, 0.0, false, 15, 19, 20, 0), Some(1 << 24));
+        assert_eq!(adaptive_plan(17, 1000, 0.0, false, 10.0, false, 4, 4, 20, 0), None);
+        assert_eq!(adaptive_plan(4, -1, 0.0, false, 10.0, false, 4, 4, 20, 0), None);
+        assert_eq!(adaptive_plan(4, 1000, 0.0, false, f64::NAN, false, 4, 4, 20, 0), Some(0));
+    }
 
     fn steady(rate_mbps: i64, seconds: usize) -> Vec<i64> {
         (0..=seconds * 4).flat_map(|i| {

@@ -5,6 +5,14 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+REVIEWED_UPDATER = "0.1.0-exp-15094e780544"
+UPDATER_SHA256 = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+
+def supported_updater_version(version):
+    return version == REVIEWED_UPDATER or (
+        bool(re.fullmatch(r"\d+\.\d+\.\d+", version))
+        and tuple(map(int, version.split('.'))) >= (0, 1, 34)
+    )
 
 class PublicReleaseContract(unittest.TestCase):
     def test_token_free_source(self):
@@ -16,12 +24,23 @@ class PublicReleaseContract(unittest.TestCase):
 
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
-        versions = re.findall(r'dev.n2k02:updater:(\d+\.\d+\.\d+)', build)
+        versions = re.findall(r'\b(?:implementation|api|compileOnly|runtimeOnly|\w+Implementation)\s*\(\s*["\x27]dev\.n2k02:updater:([^"\x27]+)["\x27]\s*\)', build)
         self.assertTrue(versions)
-        self.assertTrue(all(tuple(map(int, v.split('.'))) >= (0, 1, 34) for v in versions))
+        self.assertTrue(all(supported_updater_version(v) for v in versions))
+        if REVIEWED_UPDATER in versions:
+            self.assertEqual(set(versions), {REVIEWED_UPDATER})
+            self.assertIn(UPDATER_SHA256, build)
+            self.assertIn("dependsOn(verifyExperimentalUpdaterArtifact)", build)
+            self.assertIn("dependsOn(verifyNetworkCoreArtifact)", build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))
+
+    def test_exact_experimental_public_adapter_pin_only(self):
+        for version in (REVIEWED_UPDATER, "0.1.34", "0.1.54"):
+            self.assertTrue(supported_updater_version(version))
+        for version in ("0.1.0-exp-15094e780545", "0.1.0-exp-latest", "0.1.+", "0.1.33", "latest.release", "0.1.54-SNAPSHOT"):
+            self.assertFalse(supported_updater_version(version))
 
     def test_stable_has_one_automatic_trigger(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()

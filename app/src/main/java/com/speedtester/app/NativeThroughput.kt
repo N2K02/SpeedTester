@@ -3,7 +3,7 @@ package com.speedtester.app
 import com.speedtester.app.ThroughputReport.Point
 import com.speedtester.app.ThroughputReport.Summary
 
-/** Batch the final measurement only, never make JNI calls for individual packets or live samples. */
+/** Batch the final measurement and each one-second adaptive ramp decision, never JNI per packet. */
 internal object NativeThroughput {
     private const val MAX_POINTS = 256
     private val available by lazy {
@@ -15,6 +15,30 @@ internal object NativeThroughput {
         } catch (_: SecurityException) {
             false
         }
+    }
+
+    private external fun adaptivePlanNative(target: Int, elapsedMs: Long, previous: Double,
+        hasPrevious: Boolean, latest: Double, upload: Boolean, active: Int,
+        launched: Int, maxLaunches: Int, plateau: Int): Int
+
+    internal fun adaptivePlan(target: Int, elapsedMs: Long, previous: Double?, latest: Double,
+        upload: Boolean, active: Int, launched: Int, maxLaunches: Int, plateau: Int): StreamScaling.Plan? {
+        if (!available) return null
+        val packed = try {
+            adaptivePlanNative(target, elapsedMs, previous ?: 0.0, previous != null, latest,
+                upload, active, launched, maxLaunches, plateau)
+        } catch (_: LinkageError) {
+            return null
+        } catch (_: SecurityException) {
+            return null
+        }
+        if (packed < 0 || packed ushr 25 != 0) return null
+        val added = packed and 255
+        val replacements = (packed ushr 8) and 255
+        val nextPlateau = (packed ushr 16) and 255
+        if (added !in 0..StreamScaling.STEP || added + target > StreamScaling.MAX ||
+            replacements !in 0..(maxLaunches - launched).coerceAtLeast(0) || nextPlateau > 21) return null
+        return StreamScaling.Plan(added, replacements, nextPlateau, (packed and (1 shl 24)) != 0, usedRust = true)
     }
 
     private external fun summarizeNative(points: LongArray): DoubleArray?

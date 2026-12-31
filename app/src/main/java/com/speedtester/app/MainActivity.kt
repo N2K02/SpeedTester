@@ -1596,9 +1596,12 @@ private object SpeedEngine {
         var launched = 0
         var targetStreams = STREAMS
         val maxLaunches = StreamScaling.MAX + 4
+        // Share only the explicit server HTTP 413 ceiling, not per-worker timing.
+        // New or replacement workers won't repeat a known rejected body size.
+        val uploadPhaseCeiling = UploadPhaseCeiling()
         fun launchWorker(n: Int) = workers.add(launch(Dispatchers.IO) {
                 var retries = 0
-                val uploadSizing = UploadRequestSizing()
+                val uploadSizing = UploadRequestSizing(uploadPhaseCeiling)
                 while (!transfers.stopped) {
                     try {
                         if (!transfer(transfers, sent, acknowledged, uploadSizing, phaseDeadline.get() - System.nanoTime())) continue
@@ -1672,17 +1675,17 @@ private object SpeedEngine {
                     // Bytes moved (not lumpy upload acknowledgements) show whether more streams help.
                     val checkMbps = (movedBytes - lastCheckMoved).coerceAtLeast(0L) * 8_000.0 / (now - lastCheckAt)
                     workers.removeAll { it.isCompleted }
-                    val add = StreamScaling.streamsToAdd(targetStreams, elapsedMs, previousCheckMbps, checkMbps, verifyUpload)
-                    targetStreams += add
-                    val replacements = if (elapsedMs < StreamScaling.SCALING_DEADLINE_MS)
-                        MeasurementReliability.replacementCount(workers.size, targetStreams, launched, maxLaunches)
-                        else 0
+                    val plan = StreamScaling.plan(targetStreams, elapsedMs, previousCheckMbps, checkMbps,
+                        verifyUpload, workers.size, launched, maxLaunches, plateauIntervals)
+                    if (previousCheckMbps == null) onLog("$label adaptive ramp engine: " + if (plan.usedRust) "rust" else "kotlin")
+                    targetStreams += plan.added
+                    val replacements = plan.replacements
                     addWorkers(replacements)
-                    plateauIntervals = if (replacements == 0 && checkMbps > 0.0) plateauIntervals + 1 else 0
+                    plateauIntervals = plan.plateau
                     if (replacements > 0) {
                         onLog("$label: ${workers.size}/$targetStreams active streams, total launched=$launched, exploration rate=" +
                             "%.1f".format(java.util.Locale.US, checkMbps) + " Mbps")
-                    } else if (StreamScaling.settled(targetStreams, elapsedMs, checkMbps, add, plateauIntervals)) {
+                    } else if (plan.settled) {
                         scalingSettled = true
                         onLog("$label: settled at ${workers.size}/$targetStreams active connections after $elapsedMs ms")
                     }

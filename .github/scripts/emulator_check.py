@@ -97,6 +97,8 @@ def measures():
     for label in ("Downloading", "Uploading"):
         if not any(label in line and "throughput window engine: rust" in line for line in log.splitlines()):
             raise CheckFailed(f"{label} completed without evidence of the Rust summary backend")
+        if not any(label in line and "adaptive ramp engine: rust" in line for line in log.splitlines()):
+            raise CheckFailed(f"{label} completed without evidence of the Rust adaptive ramp backend")
     ok("actual download and upload used Rust summaries in the shrunk release")
     screenshot("5-result")
     swipe()
