@@ -550,7 +550,7 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
             bottomBar = {
                 Column {
                     // Always in reach, also on small screens where the page itself scrolls.
-                    if (activeTab == 0) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    if (activeTab == 0) Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
                         if (testing) OutlinedButton(
                             onClick = {
                                 logDiagnostic("SPEED_TEST_STOPPED")
@@ -560,26 +560,26 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                         ) {
                             Icon(Icons.Default.Stop, null); Spacer(Modifier.width(6.dp))
                             Text("STOP TEST", fontWeight = FontWeight.Bold)
-                        } else Column {
-                            Button(
-                                onClick = askOrStart, enabled = selectedServerLive != null,
-                                modifier = Modifier.fillMaxWidth().height(58.dp),
-                            ) {
-                                Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp))
-                                Text(if (selectedServerLive == null) "FINDING A SERVER…" else "START TEST", fontWeight = FontWeight.Bold)
-                            }
-                            TextButton(
-                                onClick = {
-                                    selectedServerLive?.let { server ->
-                                        runCatching { SpeedEngine.arneEndpoint(server) }
-                                            .onSuccess { arneEndpoint = it }
-                                            .onFailure { error = "Selected ARNE test endpoint unavailable" }
-                                    }
-                                },
-                                enabled = selectedServerLive != null && MeasurementLease.available,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text(if (MeasurementLease.available) "ARNE link comparison" else "ARNE unavailable") }
+                        } else Button(
+                            onClick = askOrStart, enabled = selectedServerLive != null,
+                            modifier = Modifier.fillMaxWidth().height(58.dp),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp))
+                            Text(if (selectedServerLive == null) "FINDING A SERVER…" else "START TEST", fontWeight = FontWeight.Bold)
                         }
+                        // Keep this row visible but disabled during ordinary tests: the
+                        // Start and Stop buttons must stay at exactly the same position.
+                        TextButton(
+                            onClick = {
+                                if (!testing) selectedServerLive?.let { server ->
+                                    runCatching { SpeedEngine.arneEndpoint(server) }
+                                        .onSuccess { arneEndpoint = it }
+                                        .onFailure { error = "Selected ARNE test endpoint unavailable" }
+                                }
+                            },
+                            enabled = !testing && arneEndpoint == null && selectedServerLive != null && MeasurementLease.available,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(if (MeasurementLease.available) "ARNE link comparison" else "ARNE unavailable") }
                     }
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                         NavigationBarItem(

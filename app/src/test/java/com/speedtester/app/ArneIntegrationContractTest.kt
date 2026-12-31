@@ -23,6 +23,16 @@ class ArneIntegrationContractTest{
         assertTrue(dialog.contains("Lifecycle.Event.ON_PAUSE||event==Lifecycle.Event.ON_STOP"))
         assertTrue(dialog.contains("probe?.close();job?.cancel()"))
     }
+    @Test fun standardStopTargetStaysInPlaceWithDiagnosticDisabled(){
+        val bar=source("MainActivity.kt").substringAfter("// Always in reach,").substringBefore("NavigationBar(containerColor")
+        assertTrue(bar.contains("if (activeTab == 0) Column("))
+        assertTrue(bar.contains("if (testing) OutlinedButton("))
+        assertTrue(bar.contains("} else Button("))
+        assertEquals(2,Regex("height\\(58\\.dp\\)").findAll(bar).count())
+        assertTrue(bar.indexOf("TextButton(")>bar.indexOf("START TEST"))
+        assertTrue(bar.contains("enabled = !testing && arneEndpoint == null"))
+        assertTrue(bar.contains("if (!testing) selectedServerLive?.let"))
+    }
     @Test fun boundedPerLinkTransportAndExplicitResults(){
         val probe=source("ArneLinkProbe.kt")
         assertTrue(probe.contains("withContext(Dispatchers.IO)"))
