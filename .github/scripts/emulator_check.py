@@ -5,6 +5,8 @@ Covers what unit tests can't: start-up of the shrunk build, stopping a test, a f
 against a listed server, the question before mobile data is used, and every page.
 """
 import sys
+from reliability import baseline, ui_variant, quit_app, tap_target
+from emulator import OUT
 import time
 
 from emulator import (CheckFailed, alive, back, focused, install, launch, nodes, ok, run, screenshot, sdk, see, shell, tap,
@@ -41,6 +43,8 @@ def starts():
         raise CheckFailed("local network permission is not requested by the app")
     where(START)
     screenshot("2-home")
+    baseline(PACKAGE, PACKAGE + "/.MainActivity", OUT)
+    where(START)
 
 
 def stops():
@@ -238,3 +242,9 @@ def pages():
 
 if __name__ == "__main__":
     run(PACKAGE, [starts, vibrates, stops, measures, tile, locked_tile, asks, pages])
+    ui_variant(PACKAGE, OUT, "Quit")
+    quit_point = tap_target(PACKAGE, "Quit")
+    _, x, y = where(START)
+    shell(f"input tap {x} {y}")
+    wait_for("test running before Quit", awake, 10)
+    quit_app(PACKAGE, OUT, point=quit_point, wake_check=True)
