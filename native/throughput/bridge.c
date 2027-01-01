@@ -93,3 +93,17 @@ JNIEXPORT jdoubleArray JNICALL Java_com_speedtester_app_NativeThroughput_wifiSur
     if(result)(*env)->SetDoubleArrayRegion(env,result,0,count,out);
     return result;
 }
+
+extern bool speedtester_history_insight(const double*,size_t,int32_t,int32_t,bool,double*);
+JNIEXPORT jdoubleArray JNICALL Java_com_speedtester_app_NativeThroughput_historyInsightNative(JNIEnv* env,jobject receiver,jdoubleArray values,jint signal,jint hour,jboolean slow) {
+    (void)receiver;
+    if(!values)return NULL;
+    jsize len=(*env)->GetArrayLength(env,values);
+    if(len<0||len>120||len%6!=0)return NULL;
+    jdouble rows[120],out[7];
+    if(len>0){(*env)->GetDoubleArrayRegion(env,values,0,len,rows);if((*env)->ExceptionCheck(env))return NULL;}
+    if(!speedtester_history_insight(rows,(size_t)len,signal,hour,slow==JNI_TRUE,out))return NULL;
+    jdoubleArray result=(*env)->NewDoubleArray(env,7);
+    if(result)(*env)->SetDoubleArrayRegion(env,result,0,7,out);
+    return result;
+}

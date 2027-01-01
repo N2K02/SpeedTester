@@ -16,6 +16,8 @@ internal object SpeedInsight {
     /** Fewer earlier tests than this say nothing about what is normal. */
     const val MIN_TESTS = 3
     private const val REMEMBERED = 20
+    private val reportedRust = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val reportedHistoryRust = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun known(value: String) = value.isNotBlank() && value != "Unavailable" && value != "—"
 
@@ -51,17 +53,27 @@ internal object SpeedInsight {
     private fun slowBand(text: String) = text.startsWith("2.4")
 
     /** [older] is the saved history without [latest], newest first. */
-    fun explain(latest: TestResult, older: List<TestResult>): List<Finding> {
-        val earlier = older.filter { sameNetwork(it, latest) }.take(REMEMBERED)
+    fun explain(latest: TestResult, older: List<TestResult>, allowNative: Boolean = true): List<Finding> {
+        val earlier = older.asSequence().filter { sameNetwork(it, latest) }.take(REMEMBERED).toList()
+        val summary = if (allowNative) summarizeNative(latest, earlier) else null
+        if (summary != null) {
+            // Privacy-safe backend markers; no counts, identifiers or saved values.
+            val first = reportedRust.compareAndSet(false, true)
+            val nonempty = earlier.isNotEmpty() && reportedHistoryRust.compareAndSet(false, true)
+            try {
+                if (first) android.util.Log.d("SpeedTester-INSIGHT", "history insight engine: rust")
+                if (nonempty) android.util.Log.d("SpeedTester-INSIGHT", "history insight nonempty batch: rust")
+            } catch (_: RuntimeException) { /* Host test stub */ }
+        }
         val findings = mutableListOf<Finding>()
-        val download = usual(earlier.map { it.download })
-        val upload = usual(earlier.map { it.upload })
+        val download = if (summary != null) summary.download else usual(earlier.map { it.download })
+        val upload = if (summary != null) summary.upload else usual(earlier.map { it.upload })
         val slowDownload = download != null && latest.download < download.middle && unusual(latest.download, download)
         val slowUpload = upload != null && latest.upload < upload.middle && unusual(latest.upload, upload)
         val network = networkName(latest)
         when {
             download == null -> findings += Finding(
-                "After ${MIN_TESTS - earlier.count { it.download > 0 }} more tests on $network, SpeedTester can tell you what is normal here.",
+                "After ${MIN_TESTS - (summary?.positiveDownloads ?: earlier.count { it.download > 0 })} more tests on $network, SpeedTester can tell you what is normal here.",
                 Tone.NEUTRAL)
             slowDownload -> findings += Finding(
                 "Download is ${below(latest.download, download)}% below your usual ${mbps(download.middle)} on $network.", Tone.ATTENTION)
@@ -71,11 +83,34 @@ internal object SpeedInsight {
         }
         if (slowUpload) findings += Finding(
             "Upload is ${below(latest.upload, upload)}% below your usual ${mbps(upload.middle)}.", Tone.ATTENTION)
-        if (slowDownload || slowUpload) findings += Finding(cause(latest, earlier), Tone.NEUTRAL)
+        if (slowDownload || slowUpload) findings += Finding(if (summary != null) nativeCause(latest, summary) else cause(latest, earlier), Tone.NEUTRAL)
         delayUnderLoad(latest)?.let(findings::add)
         if (latest.probeCount >= 10 && latest.failedProbes * 5 >= latest.probeCount) findings += Finding(
             "${latest.failedProbes} of ${latest.probeCount} connection checks failed, so calls may break up.", Tone.ATTENTION)
         return findings
+    }
+
+    internal fun summarizeNative(latest: TestResult, earlier: List<TestResult>): NativeThroughput.HistoryInsight? {
+        if (earlier.size > REMEMBERED) return null
+        val rows = DoubleArray(earlier.size * 6)
+        earlier.forEachIndexed { i, test ->
+            rows[i*6] = test.download
+            rows[i*6+1] = test.upload
+            rows[i*6+2] = (signalDbm(test.wifiSignal) ?: 0).toDouble()
+            rows[i*6+3] = (hourOf(test.date) ?: -1).toDouble()
+            rows[i*6+4] = if (!known(test.wifiFrequency)) 0.0 else if (slowBand(test.wifiFrequency)) 2.0 else 1.0
+            rows[i*6+5] = if (test.server == latest.server) 1.0 else 0.0
+        }
+        return NativeThroughput.historyInsight(rows, signalDbm(latest.wifiSignal) ?: 0,
+            hourOf(latest.date) ?: -1, slowBand(latest.wifiFrequency))
+    }
+
+    private fun nativeCause(latest: TestResult, summary: NativeThroughput.HistoryInsight): String = when (summary.cause) {
+        1 -> "Likely cause: a weaker Wi-Fi signal, ${signalDbm(latest.wifiSignal)} dBm instead of the usual ${summary.usualSignal}. Move closer to the router."
+        2 -> "Likely cause: the phone was on the slower 2.4 GHz band. You are usually on 5 GHz here."
+        3 -> "This was the first test with this server, so the server itself may be slower."
+        4 -> "This network is often slower around ${"%02d:00".format(java.util.Locale.ROOT, hourOf(latest.date))}, probably because many people use it then."
+        else -> "The signal, band and server look the same as usual, so the router or the provider is the likely cause."
     }
 
     private fun below(value: Double, usual: Usual) = ((1 - value / usual.middle) * 100).roundToInt().coerceIn(1, 100)

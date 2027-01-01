@@ -154,4 +154,27 @@ internal object NativeThroughput {
         if (best == null && ratings.any { it.affectedNetworks != 0 }) return null
         return WifiChannelAnalysis.Survey(ratings,best,true)
     }
+
+    private external fun historyInsightNative(rows: DoubleArray, signal: Int, hour: Int, slow: Boolean): DoubleArray?
+
+    internal data class HistoryInsight(val download: SpeedInsight.Usual?, val upload: SpeedInsight.Usual?,
+        val cause: Int, val usualSignal: Int, val positiveDownloads: Int)
+
+    internal fun historyInsight(rows: DoubleArray, signal: Int, hour: Int, slow: Boolean): HistoryInsight? {
+        if (!available || rows.size > 120 || rows.size % 6 != 0) return null
+        val r = try { historyInsightNative(rows, signal, hour, slow) }
+            catch (_: LinkageError) { null } catch (_: SecurityException) { null } ?: return null
+        return decodeHistoryInsight(r, rows.size / 6)
+    }
+
+    internal fun decodeHistoryInsight(r: DoubleArray, count: Int): HistoryInsight? {
+        if (r.size != 7 || count !in 0..20 || r[4] !in 0.0..4.0 || r[4] != r[4].toInt().toDouble() ||
+            r[5] !in -126.0..0.0 || r[5] != r[5].toInt().toDouble() ||
+            r[6] !in 0.0..count.toDouble() || r[6] != r[6].toInt().toDouble()) return null
+        for (i in listOf(0, 2)) if (!(r[i].isNaN() && r[i+1].isNaN()) &&
+            (!r[i].isFinite() || r[i] <= 0 || !r[i+1].isFinite() || r[i+1] < 0)) return null
+        if ((r[6] >= 3) != !r[0].isNaN() || (r[4] == 1.0 && r[5] == 0.0)) return null
+        fun usual(i: Int) = if (r[i].isNaN()) null else SpeedInsight.Usual(r[i], r[i+1])
+        return HistoryInsight(usual(0), usual(2), r[4].toInt(), r[5].toInt(), r[6].toInt())
+    }
 }

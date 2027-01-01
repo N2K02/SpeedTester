@@ -61,6 +61,8 @@ build_abi() {
         grep 'Java_com_speedtester_app_NativeThroughput_overallQualityNative$'
     "$bin/llvm-nm" -D "$out/$abi/libspeedtester_throughput.so" |
         grep 'Java_com_speedtester_app_NativeThroughput_wifiSurveyNative$'
+    "$bin/llvm-nm" -D "$out/$abi/libspeedtester_throughput.so" |\
+        grep 'Java_com_speedtester_app_NativeThroughput_historyInsightNative$'
 }
 # Preserve the previous universal APK's Android ABI coverage, including 32-bit.
 build_abi arm64-v8a aarch64-linux-android aarch64-linux-android

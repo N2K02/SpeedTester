@@ -468,3 +468,91 @@ mod wifi_tests{
         assert_eq!(wifi_survey(0,&[],&mut out[..30]),None);
     }
 }
+
+// Local diagnostic history: bounded numeric records only (no SSIDs, servers
+// or dates enter FFI). One array per result, not repeated median allocations.
+const HISTORY_LIMIT: usize = 20;
+fn history_median(values: &mut [f64]) -> f64 {
+    for i in 1..values.len() {
+        let v=values[i]; let mut j=i;
+        while j>0 && values[j-1]>v {values[j]=values[j-1];j-=1;}
+        values[j]=v;
+    }
+    let m=values.len()/2;
+    if values.len()%2==0 {(values[m-1]+values[m])/2.0}else{values[m]}
+}
+fn historical_usual(values: &mut [f64]) -> (f64,f64) {
+    if values.len()<3{return (f64::NAN,f64::NAN);}
+    let median=history_median(values);
+    for v in values.iter_mut(){*v=(*v-median).abs();}
+    (median,1.4826*history_median(values))
+}
+// Rows: down, up, signal (0 unknown), hour (-1 unknown), band (0 unknown,
+// 1 other, 2 2.4GHz), same server (0/1). Last three summary values are
+// numeric cause code, usual signal, and number of positive downloads.
+fn history_insight(input:&[f64], signal:i32, hour:i32, slow_band:bool)->Option<[f64;7]> {
+    if input.len()%6!=0 || input.len()>HISTORY_LIMIT*6 ||
+        !(-126..=0).contains(&signal)||!(-1..=23).contains(&hour){return None;}
+    let mut down=[0.;HISTORY_LIMIT];let mut up=down;let mut signals=down;
+    let mut near=down;let mut far=down;
+    let (mut d,mut u,mut s,mut n,mut f,mut bands,mut slow,mut matches)=(0,0,0,0,0,0,0,0);
+    for r in input.chunks_exact(6){
+        if r.iter().any(|v| !v.is_finite())||r[0].abs()>1e9||r[1].abs()>1e9 ||
+            r[2]< -126.0||r[2]>0.0||r[2]!=(r[2] as i32) as f64 ||
+            r[3]< -1.0||r[3]>23.0||r[3]!=(r[3] as i32) as f64 ||
+            ![0.0,1.0,2.0].contains(&r[4])||![0.0,1.0].contains(&r[5]){return None;}
+        if r[0]>0.0{down[d]=r[0];d+=1;
+            if hour>=0&&r[3]>=0.0{
+                let diff=(hour-r[3] as i32).abs();
+                if diff.min(24-diff)<=2 {near[n]=r[0];n+=1;} else {far[f]=r[0];f+=1;}
+            }
+        }
+        if r[1]>0.0{up[u]=r[1];u+=1;}
+        if r[2]<0.0{signals[s]=r[2];s+=1;}
+        if r[4]>0.0{bands+=1;if r[4]==2.0{slow+=1;}}
+        if r[5]==1.0{matches+=1;}
+    }
+    let signal_median=if s>=3{history_median(&mut signals[..s])}else{0.0};
+    // Kotlin roundToInt rounds ties toward +infinity, including negative dBm.
+    let signal_usual=if signal_median<0.0{(signal_median+0.5) as i32-
+        if signal_median+0.5<(signal_median+0.5) as i32 as f64{1}else{0}}else{0};
+    let cause=if signal<0&&signal_usual<0&&signal<=-67&&signal_usual-signal>=8{1}
+        else if slow_band&&bands>=3&&slow*2<bands{2}
+        else if input.len()/6>=3&&matches==0{3}
+        else if n>=3&&f>=3&&history_median(&mut near[..n])<history_median(&mut far[..f])*0.75{4}
+        else{0};
+    let a=historical_usual(&mut down[..d]);let b=historical_usual(&mut up[..u]);
+    Some([a.0,a.1,b.0,b.1,cause as f64,signal_usual as f64,d as f64])
+}
+// SAFETY: C provides disjoint bounded stack arrays; no references escape.
+#[no_mangle]
+pub unsafe extern "C" fn speedtester_history_insight(input:*const f64,len:usize,signal:i32,hour:i32,slow_band:bool,out:*mut f64)->bool{
+    if input.is_null()||out.is_null()||len>HISTORY_LIMIT*6{return false;}
+    let Some(summary)=history_insight(unsafe{core::slice::from_raw_parts(input,len)},signal,hour,slow_band)else{return false;};
+    unsafe{core::ptr::copy_nonoverlapping(summary.as_ptr(),out,7);}true
+}
+#[cfg(test)]
+mod history_tests{
+    use super::*;
+    #[test] fn priority_and_robust_baseline(){
+        let rows=[100.,20.,-53.,22.,1.,1., 110.,30.,-54.,23.,1.,1., 90.,10.,-55.,0.,1.,1.,900.,40.,-54.,1.,1.,1.];
+        let r=history_insight(&rows,-72,0,true).unwrap();
+        assert_eq!(r[0],105.); assert_eq!(r[4],1.);assert_eq!(r[5],-54.);
+        assert_eq!(history_insight(&rows,-55,0,true).unwrap()[4],2.);
+        assert_eq!(history_insight(&[],0,-1,false).unwrap()[6],0.);
+    }
+    #[test] fn midnight_congestion_and_missing_counts(){
+        let rows=[20.,0.,0.,23.,0.,1.,22.,0.,0.,0.,0.,1.,19.,0.,0.,1.,0.,1.,
+                  80.,1.,0.,10.,0.,1.,81.,1.,0.,11.,0.,1.,82.,1.,0.,12.,0.,1.];
+        let r=history_insight(&rows,0,0,false).unwrap();assert_eq!(r[4],4.);
+        assert_eq!(r[2],1.);
+        let r=history_insight(&rows[..12],0,-1,false).unwrap();
+        assert!(r[0].is_nan());assert!(r[2].is_nan());
+    }
+    #[test] fn malformed_input_fails_closed(){
+        assert!(history_insight(&[0.;121],0,-1,false).is_none());
+        assert!(history_insight(&[100.,20.,-70.5,0.,1.,1.],0,-1,false).is_none());
+        assert!(history_insight(&[f64::NAN,20.,0.,0.,1.,1.],0,1,false).is_none());
+        assert!(history_insight(&[],1,0,false).is_none());
+    }
+}

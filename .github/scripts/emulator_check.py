@@ -93,7 +93,7 @@ def stops():
     ok("the screen may turn off again")
 
 
-def measures():
+def measures(require_history=False):
     """a full test ends with a saved result and an explanation"""
     pid = alive(PACKAGE).strip()
     # Clear only this disposable emulator's logs before the actual full test.
@@ -113,8 +113,17 @@ def measures():
     screenshot("5-result")
     swipe()
     see("What this means")
+    marker = "history insight nonempty batch: rust" if require_history else "history insight engine: rust"
+    wait_for("actual result insight uses Rust history aggregation", lambda: marker in
+        adb("logcat", "-d", "-s", "SpeedTester-INSIGHT:D", "*:S"), 30)
     screenshot("6-explained")
     swipe(False)
+
+
+def measures_saved_history():
+    # A second ordinary measurement exercises an actual nonempty saved-history batch,
+    # not a fabricated release result or a debug-only hook.
+    measures(require_history=True)
 
 
 def arne_manual_consent():
@@ -358,8 +367,8 @@ def stable_baseline():
 if __name__ == "__main__":
     subprocess.check_call([sys.executable, ".github/scripts/test_reliability.py"])
     subprocess.check_call([sys.executable, ".github/scripts/test_verify_rust_apk.py"])
-    run(PACKAGE, [stable_baseline, starts, vibrates, stops, measures, tile, locked_tile, asks, arne_manual_consent, pages]
-        if os.environ.get("STABLE_APK") else [starts, vibrates, stops, measures, tile, locked_tile, asks, arne_manual_consent, pages])
+    run(PACKAGE, [stable_baseline, starts, vibrates, stops, measures, measures_saved_history, tile, locked_tile, asks, arne_manual_consent, pages]
+        if os.environ.get("STABLE_APK") else [starts, vibrates, stops, measures, measures_saved_history, tile, locked_tile, asks, arne_manual_consent, pages])
     ui_variant(PACKAGE, OUT, "Quit")
     quit_point = tap_target(PACKAGE, "Quit")
     _, x, y = where(START)
