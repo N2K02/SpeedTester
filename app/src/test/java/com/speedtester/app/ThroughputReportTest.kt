@@ -84,7 +84,8 @@ class ThroughputReportTest {
         val engine = File(root, "java/com/speedtester/app/MainActivity.kt").readText()
         assertTrue(engine.contains("report.trimmedMbps ?: steady"))
         assertTrue(engine.contains("val headline = ThroughputReport.payloadRate(steady)"))
-        assertTrue(engine.contains("samples, probeFailures.get(), probeAttempts.get(), steady)"))
+        assertTrue(engine.contains("val latencyMetrics = MeasurementReliability.latency(samples)"))
+        assertTrue(engine.contains("latencyMetrics, probeFailures.get(), probeAttempts.get(), steady)"))
         assertTrue(engine.contains("down.dataMbps, up.dataMbps, down.bytes + up.bytes)"))
     }
 }
