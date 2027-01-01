@@ -1373,19 +1373,6 @@ private data class NdtTcpInfo(
 }
 private data class SpeedOutcome(val download: Double, val upload: Double, val ping: Long, val jitter: Double, val downloadAverage: Double, val downloadPeak: Double, val uploadAverage: Double, val uploadPeak: Double, val loadedPing: Long, val loadedJitter: Double, val failedProbes: Int, val probeCount: Int, val downloadTcp: NdtTcpInfo?, val uploadTcp: NdtTcpInfo?, val serverIp: String, val dnsLookupMs: Long, val downloadData: Double = 0.0, val uploadData: Double = 0.0, val dataUsedBytes: Long = 0L)
 private data class NdtMeasurement(val mbps: Double, val averageMbps: Double, val peakMbps: Double, val bytes: Long, val elapsedSeconds: Double, val tcpInfo: NdtTcpInfo?)
-private data class QualityAssessment(val score: Int, val label: String, val detail: String)
-private fun assessQuality(download: Double, upload: Double, ping: Long, jitter: Double, loadedPing: Long, failed: Int, probes: Int): QualityAssessment {
-    if (download <= 0.0 && upload <= 0.0 && ping < 0L) return QualityAssessment(0, "Not rated", "Run a speed test to calculate a score.")
-    val downScore = (download / 100.0).coerceIn(0.0, 1.0) * 35.0
-    val upScore = (upload / 50.0).coerceIn(0.0, 1.0) * 20.0
-    val pingScore = if (ping < 0L) 0.0 else (1.0 - ((ping - 15L).coerceAtLeast(0L) / 185.0)).coerceIn(0.0, 1.0) * 20.0
-    val jitterScore = (1.0 - (jitter / 50.0)).coerceIn(0.0, 1.0) * 10.0
-    val loadedScore = if (loadedPing < 0L || ping < 0L) 0.0 else (1.0 - ((loadedPing - ping).coerceAtLeast(0L) / 250.0)).coerceIn(0.0, 1.0) * 10.0
-    val stabilityScore = if (probes <= 0) 0.0 else ((probes - failed).coerceAtLeast(0).toDouble() / probes) * 5.0
-    val score = (downScore + upScore + pingScore + jitterScore + loadedScore + stabilityScore).toInt().coerceIn(0, 100)
-    val label = when { score >= 85 -> "Excellent"; score >= 70 -> "Very good"; score >= 50 -> "Good"; score >= 30 -> "Fair"; else -> "Needs attention" }
-    return QualityAssessment(score, label, "A SpeedTester estimate based on speed, latency, jitter and stability—not an official Ookla result.")
-}
 internal data class NdtServerCandidate(
     val host: String, val city: String, val country: String, val countryName: String,
     val downloadUrl: String, val uploadUrl: String,
@@ -1538,9 +1525,9 @@ private object SpeedEngine {
     }
 
     /** Result of one direction: headline (after ramp-up), whole-phase average, peak, bytes and seconds. */
-    private data class Phase(val mbps: Double, val averageMbps: Double, val peakMbps: Double, val bytes: Long, val seconds: Double, val latency: List<Long>, val failedProbes: Int, val attemptedProbes: Int, val dataMbps: Double) {
-        val loadedPing: Long get() = latency.takeIf { it.isNotEmpty() }?.average()?.toLong() ?: -1L
-        val loadedJitter: Double get() = if (latency.size < 2) 0.0 else latency.zipWithNext { a, b -> kotlin.math.abs(a - b).toDouble() }.average()
+    private data class Phase(val mbps: Double, val averageMbps: Double, val peakMbps: Double, val bytes: Long, val seconds: Double, val latency: MeasurementReliability.Latency, val failedProbes: Int, val attemptedProbes: Int, val dataMbps: Double) {
+        val loadedPing: Long get() = latency.mean
+        val loadedJitter: Double get() = latency.jitter
     }
 
     /**
@@ -1742,8 +1729,11 @@ private object SpeedEngine {
                 " Mbps, trimmed " + "%.2f".format(java.util.Locale.US, trimmed) +
                 " Mbps, measured headline " +
                 "%.2f".format(java.util.Locale.US, headline) + " Mbps")
+            val latencyMetrics = MeasurementReliability.latency(samples)
+            onLog("$label latency session engine: " + if (latencyMetrics.usedRust) "rust" else "kotlin")
+            onLog("$label gauge engine: " + if (confirmedRate.usedRust) "rust" else "kotlin")
             Phase(headline, ThroughputReport.payloadRate(average), ThroughputReport.payloadRate(maxOf(report.sustainedPeak, steady)), total, seconds,
-                samples, probeFailures.get(), probeAttempts.get(), steady)
+                latencyMetrics, probeFailures.get(), probeAttempts.get(), steady)
         } finally {
             transfers.stop()
             workers.forEach { it.cancel() }
@@ -1789,12 +1779,14 @@ private object SpeedEngine {
             result.onSuccess { pings.add(it) }
                 .onFailure { onLog("TCP latency probe " + (index + 1) + "/8 failed: " + it.javaClass.simpleName) }
             result.getOrNull()?.let { onLog("TCP latency probe " + (index + 1) + "/8: " + it + "ms") }
-            onMetrics(MeasurementReliability.idlePingMs(pings), MeasurementReliability.idleJitterMs(pings))
+            val liveLatency = MeasurementReliability.latency(pings)
+            onMetrics(liveLatency.mean, liveLatency.jitter)
             publishProgress("Measuring latency", .02f + .06f * (index + 1) / 8f, 0f, null)
             kotlinx.coroutines.delay(100)
         }
-        val ping = MeasurementReliability.idlePingMs(pings)
-        val jitter = MeasurementReliability.idleJitterMs(pings)
+        val idle = MeasurementReliability.latency(pings)
+        val ping = idle.mean
+        val jitter = idle.jitter
         if (pings.isEmpty()) onLog("Idle TCP latency unavailable; HTTPS throughput test continues")
 
         // Ookla classic servers expose random-size JPEG payloads beside upload.php. Each stream

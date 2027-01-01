@@ -556,3 +556,103 @@ mod history_tests{
         assert!(history_insight(&[],1,0,false).is_none());
     }
 }
+
+// Complete bounded latency/session metrics; no endpoints or user identifiers cross JNI.
+fn latency_metrics(samples: &[i64]) -> Option<[f64;4]> {
+    if samples.len()>256 || samples.iter().any(|&v| !(-1..=86_400_000).contains(&v)) {return None;}
+    let mut sorted=[0i64;256]; let mut n=0; let mut sum=0i64; let mut variation=0i64; let mut previous:Option<i64>=None;
+    for &v in samples {
+        if v<0 {continue;}
+        sorted[n]=v; n+=1; sum+=v;
+        if let Some(p)=previous {variation+=(v-p).abs();}
+        previous=Some(v);
+    }
+    let median=if n<2 {-1} else {sorted[..n].sort_unstable(); if n%2==1 {sorted[n/2]} else { sorted[n/2-1]+(sorted[n/2]-sorted[n/2-1])/2 }};
+    let mean=if n==0 {-1} else {sum/n as i64};
+    Some([median as f64,mean as f64,if n<2 {0.0} else {variation as f64/(n-1) as f64},n as f64])
+}
+#[no_mangle]
+pub unsafe extern "C" fn speedtester_latency_metrics(input:*const i64,len:usize,out:*mut f64)->bool {
+    if input.is_null() || out.is_null() || len>256{return false;}
+    // SAFETY: checked JNI owns bounded input and four writable output doubles.
+    let Some(metrics)=latency_metrics(unsafe{std::slice::from_raw_parts(input,len)}) else{return false;};
+    unsafe{std::ptr::copy_nonoverlapping(metrics.as_ptr(),out,4)};true
+}
+// Stateless ownership of a bounded rolling gauge buffer. Caller owns storage and
+// can recover the exact same samples for the Kotlin fallback. No native handles.
+fn gauge_update(state:&mut [i64],now:i64,total:i64,window:i64)->Option<f32>{
+    if state.len()!=129||window<=0{return None;}
+    let n=usize::try_from(state[0]).ok()?;
+    if !(1..=64).contains(&n){return None;}
+    for i in 0..n {
+        if state[2+2*i]<0 || i>0 && (state[1+2*i].checked_sub(state[1+2*(i-1)])?<=0 || state[2+2*i]<state[2+2*(i-1)]) {return None;}
+    }
+    let mut next=n;
+    let mut temp=[0i64;129];temp[..1+2*n].copy_from_slice(&state[..1+2*n]);
+    if now.checked_sub(temp[1+2*(n-1)])?>0 {
+        if n==64{return None;}
+        temp[1+2*n]=now;temp[2+2*n]=total.max(temp[2+2*(n-1)]);next+=1;
+    }
+    let latest=1+2*(next-1);
+    let mut start=0;
+    while next-start>2 && temp[latest].checked_sub(temp[1+2*(start+1)])?>=window{start+=1;}
+    let baseline=1+2*start;
+    let elapsed=temp[latest].checked_sub(temp[baseline])?;
+    let moved=temp[latest+1].checked_sub(temp[baseline+1])?;
+    let rate=if elapsed<=0{0.0}else if elapsed<=window{moved as f64*8000.0/elapsed as f64}else{
+        let delta=temp[baseline+2].checked_sub(temp[baseline])?;
+        let expired=(elapsed-window) as f64/delta as f64;
+        (moved as f64-(temp[baseline+3]-temp[baseline+1]) as f64*expired)*8000.0/window as f64
+    };
+    let r=rate as f32;
+    if !r.is_finite()||r<0.0{return None;}
+    let count=next-start;
+    state[0]=count as i64;
+    state[1..1+2*count].copy_from_slice(&temp[baseline..baseline+2*count]);
+    Some(r)
+}
+#[no_mangle]
+pub unsafe extern "C" fn speedtester_gauge_update(state:*mut i64,len:usize,now:i64,total:i64,window:i64)->f32{
+    if state.is_null()||len!=129{return f32::NAN;}
+    // SAFETY: JNI copies the bounded numeric array into exclusive local storage.
+    gauge_update(unsafe{std::slice::from_raw_parts_mut(state,len)},now,total,window).unwrap_or(f32::NAN)
+}
+// HTTP request-size policy only; actual requests, cancellation, response validation,
+// atomic per-phase ceiling and network permissions remain managed.
+const UPLOAD_MIN:i32=256*1024;
+const UPLOAD_MAX:i32=2*1024*1024;
+#[no_mangle]
+pub extern "C" fn speedtester_upload_policy(kind:i32,previous:i32,nanos:i64,last_accepted:i32)->i32{
+    match kind {
+        0=>{let c=previous.clamp(UPLOAD_MIN,UPLOAD_MAX);if nanos<=0{return c;}
+            (c as f64*300_000_000.0/nanos as f64).clamp(c as f64/2.0,c as f64*2.0).clamp(UPLOAD_MIN as f64,UPLOAD_MAX as f64) as i32},
+        1=>if nanos<1_000_000_000 {UPLOAD_MIN}else{previous.clamp(UPLOAD_MIN,UPLOAD_MAX)},
+        2 if (UPLOAD_MIN+1..=UPLOAD_MAX).contains(&previous)=>if (UPLOAD_MIN..previous).contains(&last_accepted){last_accepted}else{(previous/2).max(UPLOAD_MIN)},
+        _=>-1
+    }
+}
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    #[test] fn latency_missing_and_even_median(){
+        assert_eq!(latency_metrics(&[]),Some([-1.0,-1.0,0.0,0.0]));
+        assert_eq!(latency_metrics(&[20,-1,10,40,30]),Some([25.0,25.0,50.0/3.0,4.0]));
+        assert_eq!(latency_metrics(&[8]),Some([-1.0,8.0,0.0,1.0]));
+        assert!(latency_metrics(&[-2]).is_none());assert!(latency_metrics(&[i64::MAX]).is_none());
+        assert!(latency_metrics(&[1;257]).is_none());
+    }
+    #[test] fn scoring_and_upload_boundaries(){
+        let mut s=[0;129];s[0]=1;
+        assert_eq!(gauge_update(&mut s,500_000_000,500_000,750_000_000),Some(8.0));
+        assert_eq!(gauge_update(&mut s,1_000_000_000,1_000_000,750_000_000),Some(8.0));
+        let prior=s;
+        assert!(gauge_update(&mut s,i64::MIN,0,750_000_000).is_none());
+        assert_eq!(s,prior);
+        assert_eq!(speedtester_upload_policy(0,UPLOAD_MIN,1,0),UPLOAD_MIN*2);
+        assert_eq!(speedtester_upload_policy(0,UPLOAD_MAX,i64::MAX,0),UPLOAD_MAX/2);
+        assert_eq!(speedtester_upload_policy(1,UPLOAD_MAX,999_999_999,0),UPLOAD_MIN);
+        assert_eq!(speedtester_upload_policy(2,UPLOAD_MAX,0,UPLOAD_MIN),UPLOAD_MIN);
+        assert_eq!(speedtester_upload_policy(2,UPLOAD_MIN,0,0),-1);
+        assert_eq!(speedtester_upload_policy(3,0,0,0),-1);
+    }
+}

@@ -33,7 +33,7 @@ internal class UploadRequestSizing(private val phaseCeiling: UploadPhaseCeiling 
             return true
         }
         if (code == 413 && requestBytes > TransferTuning.MIN_UPLOAD_BYTES) {
-            val fallback = lastAccepted.takeIf { it in TransferTuning.MIN_UPLOAD_BYTES until requestBytes }
+            val fallback = NativeThroughput.uploadPolicy(2, requestBytes, 0L, lastAccepted) ?: lastAccepted.takeIf { it in TransferTuning.MIN_UPLOAD_BYTES until requestBytes }
                 ?: (requestBytes / 2).coerceAtLeast(TransferTuning.MIN_UPLOAD_BYTES)
             preferred = phaseCeiling.reject(requestBytes, fallback)
             return false

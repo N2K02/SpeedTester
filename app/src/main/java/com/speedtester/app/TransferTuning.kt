@@ -6,7 +6,10 @@ internal object TransferTuning {
     const val MAX_UPLOAD_BYTES = 2 * 1024 * 1024
     private const val TARGET_NANOS = 300_000_000L
 
-    fun nextUploadBytes(previous: Int, elapsedNanos: Long): Int {
+    fun nextUploadBytes(previous: Int, elapsedNanos: Long): Int =
+        NativeThroughput.uploadPolicy(0, previous, elapsedNanos) ?: nextUploadManaged(previous, elapsedNanos)
+
+    internal fun nextUploadManaged(previous: Int, elapsedNanos: Long): Int {
         val current = previous.coerceIn(MIN_UPLOAD_BYTES, MAX_UPLOAD_BYTES)
         if (elapsedNanos <= 0) return current
         val estimate = current.toDouble() * TARGET_NANOS / elapsedNanos
@@ -15,6 +18,9 @@ internal object TransferTuning {
     }
 
     fun uploadBytesForRemaining(preferred: Int, remainingNanos: Long): Int =
+        NativeThroughput.uploadPolicy(1, preferred, remainingNanos) ?: remainingManaged(preferred, remainingNanos)
+
+    internal fun remainingManaged(preferred: Int, remainingNanos: Long): Int =
         if (remainingNanos < 1_000_000_000L) MIN_UPLOAD_BYTES
         else preferred.coerceIn(MIN_UPLOAD_BYTES, MAX_UPLOAD_BYTES)
 

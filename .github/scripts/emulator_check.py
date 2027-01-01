@@ -109,7 +109,11 @@ def measures(require_history=False):
             raise CheckFailed(f"{label} completed without evidence of the Rust summary backend")
         if not any(label in line and "adaptive ramp engine: rust" in line for line in log.splitlines()):
             raise CheckFailed(f"{label} completed without evidence of the Rust adaptive ramp backend")
-    ok("actual download and upload used Rust summaries in the shrunk release")
+        if not any(label in line and "latency session engine: rust" in line for line in log.splitlines()):
+            raise CheckFailed(f"{label} completed without Rust latency batch")
+        if not any(label in line and "gauge engine: rust" in line for line in log.splitlines()):
+            raise CheckFailed(f"{label} completed without Rust rolling gauge")
+    ok("actual download and upload used Rust summaries, latency and gauge in the shrunk release")
     screenshot("5-result")
     # The responsive metric card can occupy more than one scroll screen.
     # Use real scroll gestures and still require the visible insight card.

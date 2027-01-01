@@ -107,3 +107,38 @@ JNIEXPORT jdoubleArray JNICALL Java_com_speedtester_app_NativeThroughput_history
     if(result)(*env)->SetDoubleArrayRegion(env,result,0,7,out);
     return result;
 }
+
+extern bool speedtester_latency_metrics(const int64_t*,size_t,double*);
+JNIEXPORT jdoubleArray JNICALL Java_com_speedtester_app_NativeThroughput_latencyMetricsNative(JNIEnv *env,jobject receiver,jlongArray samples) {
+    (void)receiver;if(!samples)return NULL;
+    jsize len=(*env)->GetArrayLength(env,samples);if(len<0||len>256)return NULL;
+    jlong copy[256];int64_t input[256];double result[4];
+    if(len){(*env)->GetLongArrayRegion(env,samples,0,len,copy);if((*env)->ExceptionCheck(env))return NULL;}
+    for(jsize i=0;i<len;i++)input[i]=copy[i];
+    if(!speedtester_latency_metrics(input,(size_t)len,result))return NULL;
+    jdoubleArray out=(*env)->NewDoubleArray(env,4);
+    if(out)(*env)->SetDoubleArrayRegion(env,out,0,4,result);
+    return out;
+}
+
+#include <math.h>
+extern float speedtester_gauge_update(int64_t*,size_t,int64_t,int64_t,int64_t);
+JNIEXPORT jfloat JNICALL Java_com_speedtester_app_NativeThroughput_gaugeNative(JNIEnv *env,jobject receiver,jlongArray values,jlong now,jlong total,jlong window) {
+    (void)receiver;if(!values||(*env)->GetArrayLength(env,values)!=129)return NAN;
+    jlong head;(*env)->GetLongArrayRegion(env,values,0,1,&head);
+    if((*env)->ExceptionCheck(env)||head<1||head>64)return NAN;
+    jlong copy[129];int64_t input[129]={0};
+    jsize used=1+2*(jsize)head;
+    (*env)->GetLongArrayRegion(env,values,0,used,copy);
+    if((*env)->ExceptionCheck(env))return NAN;
+    for(jsize i=0;i<used;i++)input[i]=copy[i];
+    float rate=speedtester_gauge_update(input,129,now,total,window);
+    if(!isfinite(rate)||input[0]<1||input[0]>64)return NAN;
+    used=1+2*(jsize)input[0];for(jsize i=0;i<used;i++)copy[i]=input[i];
+    (*env)->SetLongArrayRegion(env,values,0,used,copy);
+    return (*env)->ExceptionCheck(env)?NAN:rate;
+}
+extern int32_t speedtester_upload_policy(int32_t,int32_t,int64_t,int32_t);
+JNIEXPORT jint JNICALL Java_com_speedtester_app_NativeThroughput_uploadPolicyNative(JNIEnv *env,jobject receiver,jint kind,jint previous,jlong nanos,jint last){
+    (void)env;(void)receiver;return speedtester_upload_policy(kind,previous,nanos,last);
+}

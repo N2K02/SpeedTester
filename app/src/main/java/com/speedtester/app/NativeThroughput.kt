@@ -177,4 +177,33 @@ internal object NativeThroughput {
         fun usual(i: Int) = if (r[i].isNaN()) null else SpeedInsight.Usual(r[i], r[i+1])
         return HistoryInsight(usual(0), usual(2), r[4].toInt(), r[5].toInt(), r[6].toInt())
     }
+
+    private external fun latencyMetricsNative(samples: LongArray): DoubleArray?
+    private external fun gaugeNative(state: LongArray, now: Long,total: Long,window: Long): Float
+    private external fun uploadPolicyNative(kind: Int, previous: Int, nanos: Long, last: Int): Int
+
+    internal fun latencyMetrics(samples: List<Long>): MeasurementReliability.Latency? {
+        if (!available || samples.size > MAX_POINTS || samples.any { it !in -1L..86_400_000L }) return null
+        val r = try { latencyMetricsNative(samples.toLongArray()) }
+            catch (_: LinkageError) { null } catch (_: SecurityException) { null } ?: return null
+        if (r.size != 4 || r[0] !in -1.0..86_400_000.0 || r[0] != r[0].toLong().toDouble() ||
+            r[1] !in -1.0..86_400_000.0 || r[1] != r[1].toLong().toDouble() ||
+            r[2] !in 0.0..86_400_000.0 || r[3] != r[3].toInt().toDouble() || r[3].toInt() !in 0..samples.size ||
+            (r[3] < 2) != (r[0] == -1.0) || (r[3] == 0.0) != (r[1] == -1.0)) return null
+        return MeasurementReliability.Latency(r[0].toLong().takeIf { it >= 0 }, r[1].toLong(), r[2], true)
+    }
+
+    internal fun gauge(state:LongArray,now:Long,total:Long,window:Long):Float? {
+        if (!available || state.size != 129) return null
+        val rate = try { gaugeNative(state,now,total,window) }
+            catch (_: LinkageError) { Float.NaN } catch (_: SecurityException) { Float.NaN }
+        return rate.takeIf { it.isFinite() && it >= 0f && state[0] in 1L..64L }
+    }
+
+    internal fun uploadPolicy(kind: Int, previous: Int, nanos: Long, last: Int = 0): Int? {
+        if (!available) return null
+        val size = try { uploadPolicyNative(kind,previous,nanos,last) }
+            catch (_: LinkageError) { -1 } catch (_: SecurityException) { -1 }
+        return size.takeIf { it in TransferTuning.MIN_UPLOAD_BYTES..TransferTuning.MAX_UPLOAD_BYTES }
+    }
 }
