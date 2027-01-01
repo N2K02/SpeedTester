@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Uses the release build of SpeedTester, including one real speed test.
+"""Uses the release build of SpeedTester, including two real speed tests for saved-history insight.
 
 Covers what unit tests can't: start-up of the shrunk build, stopping a test, a full measurement
 against a listed server, the question before mobile data is used, and every page.
@@ -111,13 +111,23 @@ def measures(require_history=False):
             raise CheckFailed(f"{label} completed without evidence of the Rust adaptive ramp backend")
     ok("actual download and upload used Rust summaries in the shrunk release")
     screenshot("5-result")
-    swipe()
+    # The responsive metric card can occupy more than one scroll screen.
+    # Use real scroll gestures and still require the visible insight card.
+    for _ in range(5):
+        if any("What this means" in text for text in texts()):
+            break
+        swipe()
     see("What this means")
     marker = "history insight nonempty batch: rust" if require_history else "history insight engine: rust"
     wait_for("actual result insight uses Rust history aggregation", lambda: marker in
         adb("logcat", "-d", "-s", "SpeedTester-INSIGHT:D", "*:S"), 30)
-    screenshot("6-explained")
-    swipe(False)
+    screenshot("6-explained-history" if require_history else "6-explained")
+    # The second run and tile checks must begin from the actual Home top.
+    for _ in range(5):
+        if "Test Server" in texts():
+            break
+        swipe(False)
+    see("Test Server")
 
 
 def measures_saved_history():
