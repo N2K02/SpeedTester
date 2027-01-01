@@ -118,4 +118,40 @@ internal object NativeThroughput {
             else -> null
         }
     }
+
+    private external fun wifiSurveyNative(band: Int, numericPoints: IntArray): DoubleArray?
+
+    internal fun wifiSurvey(band: WifiBand, points: List<WifiAccessPoint>): WifiChannelAnalysis.Survey? {
+        if (!available || points.size > 1024) return null
+        val packed = IntArray(points.size * 3)
+        points.forEachIndexed { i,p ->
+            packed[i*3] = p.frequencyMhz
+            packed[i*3+1] = p.rssiDbm
+            packed[i*3+2] = p.widthMhz
+        }
+        val native = try { wifiSurveyNative(band.ordinal, packed) }
+            catch (_: LinkageError) { null } catch (_: SecurityException) { null } ?: return null
+        return decodeWifiSurvey(band,points.size,native)
+    }
+
+    internal fun decodeWifiSurvey(band: WifiBand, count: Int, raw: DoubleArray): WifiChannelAnalysis.Survey? {
+        val channels = WifiChannelAnalysis.candidatesFor(band)
+        if (count !in 0..1024 || raw.size != 1 + 2*channels.size ||
+            !raw[0].isFinite() || raw[0] != raw[0].toInt().toDouble() ||
+            raw[0].toInt() !in -1 until channels.size) return null
+        for (i in channels.indices) {
+            val congestion=raw[1+2*i]
+            val affected=raw[2+2*i]
+            if (!congestion.isFinite() || congestion < 0.0 || !affected.isFinite() ||
+                affected != affected.toInt().toDouble() || affected.toInt() !in 0..count ||
+                congestion > affected * (1.0 + 1e-12)) return null
+        }
+        val ratings=channels.mapIndexed { i,ch -> WifiChannelRating(ch,raw[1+i*2],raw[2+i*2].toInt()) }
+        val best = raw[0].toInt().takeIf { it >= 0 }?.let(ratings::get)
+        // Check that the chosen candidate is the lowest score with the same tie-break.
+        if (best != null && ratings.any { it.congestion < best.congestion ||
+                    (it.congestion == best.congestion && it.channel < best.channel) }) return null
+        if (best == null && ratings.any { it.affectedNetworks != 0 }) return null
+        return WifiChannelAnalysis.Survey(ratings,best,true)
+    }
 }

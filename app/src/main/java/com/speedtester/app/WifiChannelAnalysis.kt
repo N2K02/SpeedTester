@@ -83,11 +83,20 @@ internal object WifiChannelAnalysis {
         }
         return WifiChannelRating(channel, congestion, affected)
     }
-    fun ratings(band: WifiBand, points: List<WifiAccessPoint>): List<WifiChannelRating> =
-        candidatesFor(band).map { rating(it, band, points) }
-    fun recommended(band: WifiBand, points: List<WifiAccessPoint>): WifiChannelRating? =
-        if (points.none { it.band == band }) null
-        else ratings(band, points).minWithOrNull(compareBy<WifiChannelRating> { it.congestion }.thenBy { it.channel })
+    data class Survey(val ratings: List<WifiChannelRating>, val best: WifiChannelRating?, val usedRust: Boolean)
+
+    fun analyze(band: WifiBand, points: List<WifiAccessPoint>): Survey =
+        NativeThroughput.wifiSurvey(band, points) ?: analyzeKotlin(band, points)
+
+    internal fun analyzeKotlin(band: WifiBand, points: List<WifiAccessPoint>): Survey {
+        val all = candidatesFor(band).map { rating(it, band, points) }
+        val best = if (points.none { it.band == band }) null
+            else all.minWithOrNull(compareBy<WifiChannelRating> { it.congestion }.thenBy { it.channel })
+        return Survey(all,best,false)
+    }
+
+    fun ratings(band: WifiBand, points: List<WifiAccessPoint>): List<WifiChannelRating> = analyze(band,points).ratings
+    fun recommended(band: WifiBand, points: List<WifiAccessPoint>): WifiChannelRating? = analyze(band,points).best
     fun forBand(band: WifiBand, points: List<WifiAccessPoint>): List<WifiAccessPoint> =
         points.filter { it.band == band && it.channel > 0 }.sortedByDescending { it.rssiDbm }
 }

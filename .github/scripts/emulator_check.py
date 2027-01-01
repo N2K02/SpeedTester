@@ -286,7 +286,10 @@ def pages():
     ok("actual network quality probe used both Rust kernels in shrunk release")
     screenshot("12-quality")
     tap("Wi-Fi", last=True)
-    time.sleep(3)
+    # The real page computes numeric survey ratings even with zero scanned APs.
+    # No permission or location state is modified for this gate.
+    wait_for("Wi-Fi page used Rust spectral survey", lambda: "spectral survey engine: rust" in
+        adb("logcat", "-d", "-s", "SpeedTester-WIFI:D", "*:S"), 30)
     screenshot("13-wifi")
     tap("Speed", last=True)
     shell("cmd uimode night yes")

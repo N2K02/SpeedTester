@@ -379,3 +379,92 @@ mod quality_tests {
         assert_eq!(overall_quality(80,&[1,1,i64::MAX]),None);
     }
 }
+
+// One numeric-only Wi-Fi survey. SSID, BSSID and capabilities never cross FFI.
+// Scores intentionally match the existing spectral overlap estimator (not a
+// channel-width recommendation or actual measured throughput).
+const MAX_WIFI_POINTS: usize = 1024;
+const MAX_WIFI_CANDIDATES: usize = 15;
+const WIFI_24: [i32;3] = [1,6,11];
+const WIFI_5: [i32;8] = [36,40,44,48,149,153,157,161];
+const WIFI_6: [i32;15] = [5,21,37,53,69,85,101,117,133,149,165,181,197,213,229];
+fn wifi_candidates(band:i32)->Option<&'static [i32]> {
+    match band {0=>Some(&WIFI_24),1=>Some(&WIFI_5),2=>Some(&WIFI_6),_=>None}
+}
+fn wifi_band(freq:i32)->i32 {
+    match freq {2400..=2500=>0,4900..=5924=>1,5925..=7125=>2,_=>-1}
+}
+fn wifi_channel(freq:i32)->i32 {
+    match freq {2484=>14,2412..=2472=>(freq-2407)/5,4900..=5924=>(freq-5000)/5,
+        5935=>2,5955..=7115=>(freq-5950)/5,_=>0}
+}
+fn wifi_center(channel:i32,band:i32)->i32 {
+    match band {0=>if channel==14 {2484}else{2407+channel*5},1=>5000+channel*5,
+        _=>if channel==2{5935}else{5950+channel*5}}
+}
+// Output [best candidate index (-1 when no band seen), congestion/count pairs].
+// Traverse APs once, calculating width/strength once per AP; each candidate
+// receives precisely the same ordered sum as the Kotlin per-candidate loop.
+fn wifi_survey(band:i32,points:&[i32],out:&mut [f64])->Option<usize>{
+    let channels=wifi_candidates(band)?;
+    if points.len()%3 != 0 || points.len()/3 > MAX_WIFI_POINTS ||
+        out.len()!=1+2*MAX_WIFI_CANDIDATES {return None;}
+    if points.chunks_exact(3).any(|p| !(0..=100_000).contains(&p[0]) || !( -1000..=1000).contains(&p[1])) {return None;}
+    out.fill(0.0);
+    let mut seen_band=false;
+    for p in points.chunks_exact(3) {
+        let freq=p[0];
+        if wifi_band(freq)!=band {continue;}
+        seen_band=true;
+        if wifi_channel(freq)<=0 {continue;}
+        let half=(20.0+p[2].clamp(20,320) as f64)/2.0;
+        let strength=(p[1]+100).clamp(5,75) as f64/75.0;
+        let weight=strength*strength;
+        for (i,&channel) in channels.iter().enumerate() {
+            let sep=(wifi_center(channel,band)-freq).abs() as f64;
+            let proximity=(1.0-sep/half).clamp(0.0,1.0);
+            if proximity>0.0 {out[1+2*i]+=weight*proximity;out[2+2*i]+=1.0;}
+        }
+    }
+    let mut best=0usize;
+    for i in 1..channels.len() {
+        if out[1+2*i] < out[1+2*best] {best=i;}
+    }
+    out[0]=if seen_band{best as f64}else{-1.0};
+    Some(1+2*channels.len())
+}
+
+/// SAFETY: C supplies separate bounded local arrays and output capacity;
+/// no input/output ownership is retained across calls.
+#[no_mangle]
+pub unsafe extern "C" fn speedtester_wifi_survey(band:i32,input:*const i32,len:usize,out:*mut f64,m:usize)->i32{
+    if input.is_null()||out.is_null()||len>MAX_WIFI_POINTS*3||m!=1+2*MAX_WIFI_CANDIDATES{return -1;}
+    wifi_survey(band,unsafe{core::slice::from_raw_parts(input,len)},unsafe{core::slice::from_raw_parts_mut(out,m)})
+        .map_or(-1, |n| n as i32)
+}
+#[cfg(test)]
+mod wifi_tests{
+    use super::*;
+    #[test]fn neighboring_5ghz_channels_do_not_overlap_at_20mhz(){
+        let mut out=[0.0;31];assert_eq!(wifi_survey(1,&[5180,-25,20],&mut out),Some(17));
+        assert_eq!(out[0],1.0);assert_eq!(&out[1..5],&[1.0,1.0,0.0,0.0]);
+    }
+    #[test]fn wide_channels_and_weak_wifi_are_distinct(){
+        let mut out=[0.0;31];wifi_survey(0,&[2412,-80,40,2462,-25,20,5955,-25,320],&mut out).unwrap();
+        assert_eq!(out[0],1.0);assert_eq!(out[2],1.0);assert_eq!(out[4],1.0);assert_eq!(out[6],1.0);
+        assert!(out[1]<out[5]&&out[3]<out[1]);
+    }
+    #[test]fn no_band_is_unavailable_invalid_channel_preserves_legacy_fallback(){
+        let mut out=[0.0;31];wifi_survey(2,&[5180,-20,20],&mut out).unwrap();assert_eq!(out[0],-1.0);
+        wifi_survey(2,&[5925,-20,20],&mut out).unwrap();assert_eq!(out[0],0.0);
+        assert!(out[1..].iter().all(|&v| v==0.0));
+    }
+    #[test]fn bounds_invalid_band_and_malformed_inputs_are_rejected(){
+        let mut out=[0.0;31];
+        assert_eq!(wifi_survey(3,&[],&mut out),None);
+        assert_eq!(wifi_survey(0,&[1,2],&mut out),None);
+        assert_eq!(wifi_survey(0,&[2412,i32::MAX,20],&mut out),None);
+        assert_eq!(wifi_survey(0,&[0;3075],&mut out),None);
+        assert_eq!(wifi_survey(0,&[],&mut out[..30]),None);
+    }
+}

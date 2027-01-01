@@ -74,3 +74,22 @@ JNIEXPORT jint JNICALL Java_com_speedtester_app_NativeThroughput_overallQualityN
     for (jsize i=0;i<len;i++) input[i]=(int64_t)copied[i];
     return speedtester_overall_quality(grade,input,(size_t)len);
 }
+
+extern int32_t speedtester_wifi_survey(int32_t,const int32_t*,size_t,double*,size_t);
+JNIEXPORT jdoubleArray JNICALL Java_com_speedtester_app_NativeThroughput_wifiSurveyNative(JNIEnv *env,jobject receiver,jint band,jintArray values) {
+    (void)receiver;
+    if(!values)return NULL;
+    jsize len=(*env)->GetArrayLength(env,values);
+    if(len<0||len>3072||len%3!=0)return NULL;
+    jint raw[3072]; int32_t input[3072]; double out[31];
+    if(len>0){
+        (*env)->GetIntArrayRegion(env,values,0,len,raw);
+        if((*env)->ExceptionCheck(env))return NULL;
+    }
+    for(jsize i=0;i<len;i++)input[i]=(int32_t)raw[i];
+    jint count=speedtester_wifi_survey(band,input,(size_t)len,out,31);
+    if(count<1||count>31)return NULL;
+    jdoubleArray result=(*env)->NewDoubleArray(env,count);
+    if(result)(*env)->SetDoubleArrayRegion(env,result,0,count,out);
+    return result;
+}

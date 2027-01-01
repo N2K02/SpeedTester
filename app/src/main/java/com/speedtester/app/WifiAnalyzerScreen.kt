@@ -210,9 +210,13 @@ internal fun WifiAnalyzerScreen(context: Context, modifier: Modifier = Modifier)
             }
         }
     }
-    val visible = WifiChannelAnalysis.forBand(band, points)
-    val ratings = WifiChannelAnalysis.ratings(band, points)
-    val best = WifiChannelAnalysis.recommended(band, points)
+    val visible = remember(band,points) { WifiChannelAnalysis.forBand(band, points) }
+    val survey = remember(band,points) { WifiChannelAnalysis.analyze(band, points) }
+    val ratings = survey.ratings
+    val best = survey.best
+    LaunchedEffect(survey.usedRust) {
+        AppLog.add("WIFI", "spectral survey engine: " + if (survey.usedRust) "rust" else "fallback")
+    }
     val connected = remember(points, lastUpdated, panel) {
         @Suppress("DEPRECATION")
         val info = runCatching { wifi.connectionInfo }.getOrNull()
