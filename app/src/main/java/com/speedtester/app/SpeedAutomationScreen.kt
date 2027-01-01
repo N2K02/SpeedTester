@@ -1,6 +1,8 @@
 package com.speedtester.app
 
 import android.content.SharedPreferences
+import dev.n2k02.theme.*
+import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -37,32 +39,36 @@ internal fun SpeedAutomationScreen(settings: AutomationSettings, modifier: Modif
     var short by remember { mutableStateOf(settings.shortOnMetered) }
     var ask by remember { mutableStateOf(settings.askOnMetered) }
     var open by remember { mutableStateOf(settings.testOnOpen) }
-    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
-        SwitchRow("Choose the server", "Uses the server that gave you the best results on this network. " +
-            "Picking one yourself switches this off.", server) { server = it; settings.automaticServer = it }
-        SwitchRow("Shorter tests on mobile data", "Stops as soon as the speed is steady and uses about a third less data.",
-            short) { short = it; settings.shortOnMetered = it }
-        SwitchRow("Ask before using mobile data", "Shows how much data a test will use.", ask) { ask = it; settings.askOnMetered = it }
-        SwitchRow("Test when the app opens", "Only on Wi-Fi without a data limit.", open) { open = it; settings.testOnOpen = it }
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        N2K02SettingsGroup(title = "Automatic choices") {
+            N2K02SettingsToggleRow(title = "Choose the server", icon = Icons.Default.Bolt,
+                subtitle = "Uses the server that gave you the best results on this network. Picking one yourself switches this off.",
+                checked = server, onCheckedChange = { server = it; settings.automaticServer = it })
+            N2K02SettingsDivider()
+            N2K02SettingsToggleRow(title = "Shorter tests on mobile data", icon = Icons.Default.DataUsage,
+                subtitle = "Stops as soon as the speed is steady and uses about a third less data.",
+                checked = short, onCheckedChange = { short = it; settings.shortOnMetered = it })
+            N2K02SettingsDivider()
+            N2K02SettingsToggleRow(title = "Ask before using mobile data", icon = Icons.Default.Info,
+                subtitle = "Shows how much data a test will use.",
+                checked = ask, onCheckedChange = { ask = it; settings.askOnMetered = it })
+            N2K02SettingsDivider()
+            N2K02SettingsToggleRow(title = "Test when the app opens", icon = Icons.Default.PlayArrow,
+                subtitle = "Only on Wi-Fi without a data limit.",
+                checked = open, onCheckedChange = { open = it; settings.testOnOpen = it })
+        }
         Text("SpeedTester compares each result with your earlier ones on the same network. That happens on this phone.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp))
+            modifier = Modifier.padding(horizontal = 12.dp))
     }
 }
-
-@Composable
-private fun SwitchRow(title: String, explanation: String, checked: Boolean, onChange: (Boolean) -> Unit) = ListItem(
-    headlineContent = { Text(title) },
-    supportingContent = { Text(explanation) },
-    trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-    modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange),
-)
 
 /** Says how a result compares with earlier ones on the same network. */
 @Composable
 internal fun SpeedInsightCard(findings: List<SpeedInsight.Finding>, modifier: Modifier = Modifier) {
     if (findings.isEmpty()) return
-    Card(modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+    N2K02DashboardPanel(modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))

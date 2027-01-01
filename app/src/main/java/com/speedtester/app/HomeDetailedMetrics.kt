@@ -15,6 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,8 +58,8 @@ internal object HomeMetricsFormatting {
         value.takeUnless { it.isBlank() || it == "—" || it.equals("Unavailable", true) } ?: "Unavailable"
 }
 
-private val downloadBlue = Color(0xFF43B8FF)
-private val uploadPurple = Color(0xFFAA82FF)
+private val downloadBlue: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF006874) else Color(0xFF43B8FF)
+private val uploadPurple: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF5B3BA6) else Color(0xFFAA82FF)
 
 @Composable
 private fun SpeedMetricTile(
@@ -70,7 +73,7 @@ private fun SpeedMetricTile(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(17.dp),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
@@ -123,7 +126,7 @@ private fun HomeDetailGroup(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(17.dp),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
@@ -148,8 +151,9 @@ internal fun HomeDetailedMetrics(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(Modifier.fillMaxWidth().padding(13.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -168,12 +172,12 @@ internal fun HomeDetailedMetrics(
             }
 
             if (expanded) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    SpeedMetricTile("↓ Download", metrics.download, metrics.downloadAverage,
-                        metrics.downloadPeak, downloadBlue, Modifier.weight(1f), metrics.downloadData)
-                    SpeedMetricTile("↑ Upload", metrics.upload, metrics.uploadAverage,
-                        metrics.uploadPeak, uploadPurple, Modifier.weight(1f), metrics.uploadData)
-                }
+                ResponsiveDetailRow(9.dp,
+                    { m -> SpeedMetricTile("↓ Download", metrics.download, metrics.downloadAverage,
+                        metrics.downloadPeak, downloadBlue, m, metrics.downloadData) },
+                    { m -> SpeedMetricTile("↑ Upload", metrics.upload, metrics.uploadAverage,
+                        metrics.uploadPeak, uploadPurple, m, metrics.uploadData) },
+                )
 
                 HomeDetailGroup("Connection", {
                     Icon(Icons.Default.Wifi, contentDescription = null, tint = downloadBlue)
@@ -218,6 +222,18 @@ internal fun HomeDetailedMetrics(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+}
+
+/** Responsive rows for actual result metrics; retain their labels and data at larger text. */
+@Composable
+internal fun ResponsiveDetailRow(gap: Dp, vararg cells: @Composable (Modifier) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (detailUseSingleColumn(maxWidth.value, LocalDensity.current.fontScale, cells.size)) {
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) { cells.forEach { it(Modifier.fillMaxWidth()) } }
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            cells.forEach { it(Modifier.weight(1f)) }
         }
     }
 }

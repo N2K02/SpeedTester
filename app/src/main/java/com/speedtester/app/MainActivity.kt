@@ -920,7 +920,7 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                     item { Text("Server map", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
                     if (serversLoading || serverDiscoveryMs < 0L || availableServers.isEmpty()) {
                         item {
-                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                            Card(shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     if (serversLoading || serverDiscoveryMs < 0L) CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                                     Text(
@@ -935,7 +935,7 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                         }
                     } else {
                         item {
-                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                            Card(shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Mauritius test servers", fontWeight = FontWeight.Bold)
                                     Text("${serversWithDistance.count { it.latitude != null && it.longitude != null }} of  ${serversWithDistance.size} servers have map coordinates. Tap a marker for provider, city, distance and ping.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -957,7 +957,7 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                             }
                         }
                         item {
-                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                            Card(shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("Servers · nearest first", fontWeight = FontWeight.Bold)
                                     serversWithDistance.forEachIndexed { index, server ->
@@ -978,61 +978,48 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                 }
                 3 -> if (!showUpdateDetails) LazyColumn(
                     Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                 ) {
                     item {
-                        Text(
-                            "Manage your speed tests",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp),
-                        )
-                        androidx.compose.material3.ListItem(
-                            headlineContent = { Text("Automation") },
-                            supportingContent = { Text("Server choice, mobile data and tests that start by themselves") },
-                            leadingContent = { Icon(Icons.Default.AutoAwesome, null) },
-                            modifier = Modifier.clickable { activeTab = 11; showUpdateDetails = false },
-                        )
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) androidx.compose.material3.ListItem(
-                            headlineContent = { Text("Quick Settings tile") },
-                            supportingContent = { Text("Add a tile that opens the app and starts a test") },
-                            leadingContent = { Icon(Icons.Default.Speed, null) },
-                            modifier = Modifier.clickable { TestTileService.requestAdd(context) },
-                        )
-                        androidx.compose.material3.ListItem(
-                            headlineContent = { Text("Permissions") },
-                            supportingContent = { Text("Wi-Fi scanning, precise location and Android access") },
-                            leadingContent = { Icon(Icons.Default.LocationOn, null) },
-                            modifier = Modifier.clickable { activeTab = 9; showUpdateDetails = false },
-                        )
-                        androidx.compose.material3.ListItem(
-                            headlineContent = { Text("Test history") },
-                            supportingContent = { Text("Previous speed tests and CSV export") },
-                            leadingContent = { Icon(Icons.Default.History, null) },
-                            modifier = Modifier.clickable { historyInitialTab = 0; activeTab = 1 },
-                        )
-                        androidx.compose.material3.ListItem(
-                            headlineContent = { Text("Server map") },
-                            supportingContent = { Text("Discovered Mauritius speed-test servers") },
-                            leadingContent = { Icon(Icons.Default.Bolt, null) },
-                            modifier = Modifier.clickable {
-                                if (!serversLoading && serverDiscoveryMs >= 0L) {
-                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                                        requestDeviceLocation(context, onDeviceLocation)
-                                    } else locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                                }
-                                activeTab = 2
-                            },
-                        )
-                        HorizontalDivider()
-                        androidx.compose.material3.ListItem(
-                            headlineContent = { Text("About & updates") },
-                            supportingContent = { Text(if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version and update checks") },
-                            leadingContent = { Icon(Icons.Default.Update, null) },
-                            trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
-                            modifier = Modifier.clickable { showUpdateDetails = true },
-                        )
+                        N2K02SettingsGroup(title = "Manage your speed tests") {
+                            N2K02SettingsRow(title = "Automation", icon = Icons.Default.AutoAwesome,
+                                subtitle = "Server choice, mobile data and tests that start by themselves",
+                                onClick = { activeTab = 11; showUpdateDetails = false })
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                N2K02SettingsDivider()
+                                N2K02SettingsRow(title = "Quick Settings tile", icon = Icons.Default.Speed,
+                                    subtitle = "Add a tile that opens the app and starts a test",
+                                    onClick = { TestTileService.requestAdd(context) })
+                            }
+                            N2K02SettingsDivider()
+                            N2K02SettingsRow(title = "Permissions", icon = Icons.Default.LocationOn,
+                                subtitle = "Wi-Fi scanning, precise location and Android access",
+                                onClick = { activeTab = 9; showUpdateDetails = false })
+                            N2K02SettingsDivider()
+                            N2K02SettingsRow(title = "Test history", icon = Icons.Default.History,
+                                subtitle = "Previous speed tests and CSV export",
+                                onClick = { historyInitialTab = 0; activeTab = 1 })
+                            N2K02SettingsDivider()
+                            N2K02SettingsRow(title = "Server map", icon = Icons.Default.Bolt,
+                                subtitle = "Discovered Mauritius speed-test servers",
+                                onClick = {
+                                    if (!serversLoading && serverDiscoveryMs >= 0L) {
+                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                                            requestDeviceLocation(context, onDeviceLocation)
+                                        } else locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                    }
+                                    activeTab = 2
+                                })
+                        }
+                    }
+                    item {
+                        N2K02SettingsGroup(title = "App information") {
+                            N2K02SettingsRow(title = "About & updates", icon = Icons.Default.Update,
+                                subtitle = if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version and update checks",
+                                trailing = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
+                                onClick = { showUpdateDetails = true })
+                        }
                     }
                 } else LazyColumn(
                     Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
@@ -1063,8 +1050,9 @@ private fun UpdateSectionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1082,7 +1070,7 @@ private fun UpdateSectionCard(
 }
 @Composable
 private fun InfoRow(label: String, value: String) {
-    val verbose = value.length > 25 || label.length > 23
+    val verbose = value.length > 25 || label.length > 23 || LocalDensity.current.fontScale >= 1.3f
     if (verbose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(label, style = MaterialTheme.typography.labelSmall,

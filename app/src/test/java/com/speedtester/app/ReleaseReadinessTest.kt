@@ -14,7 +14,7 @@ class ReleaseReadinessTest {
         val page = source("SpeedTesterPermissionsScreen.kt")
         assertTrue(main.contains("activeTab == 9 -> \"Permissions\""))
         assertTrue(main.contains("9 -> SpeedTesterPermissionsScreen("))
-        assertTrue(main.contains("headlineContent = { Text(\"Permissions\") }"))
+        assertTrue(main.contains("title = \"Permissions\""))
         assertTrue(main.contains("Text(\"Manage Wi-Fi permissions\")"))
         assertTrue(page.contains("RequestMultiplePermissions()"))
         assertTrue(page.contains("Manifest.permission.ACCESS_FINE_LOCATION"))

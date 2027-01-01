@@ -37,4 +37,16 @@ class DashboardLayoutTest {
         assertTrue(useSingleDashboardColumn(600f, 1.3f))
         assertTrue(useSingleDashboardColumn(600f, 2f))
     }
+    @Test fun detailAndQualityLayoutsPreserveReadableMetricsOnSmallAndLargeFontScreens() {
+        assertTrue(detailUseSingleColumn(311f, 1f, 3))
+        assertFalse(detailUseSingleColumn(312f, 1f, 3))
+        assertTrue(detailUseSingleColumn(600f, 1.3f, 2))
+        assertEquals(1, qualityServiceColumns(239f, 1f))
+        assertEquals(2, qualityServiceColumns(240f, 1f))
+        assertEquals(4, qualityServiceColumns(480f, 1f))
+        assertEquals(1, qualityServiceColumns(600f, 1.3f))
+        assertTrue(qualityPathAsRows(299f, 1f))
+        assertFalse(qualityPathAsRows(300f, 1f))
+        assertTrue(qualityPathAsRows(600f, 1.3f))
+    }
 }

@@ -41,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import dev.n2k02.theme.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
@@ -53,7 +55,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import kotlin.math.max
 
-private val wifiPurple = Color(0xFF8978FF)
+private val wifiPurple: Color @Composable get() = MaterialTheme.colorScheme.primary
 private val wifiPalette = listOf(
     Color(0xFFAD70EF), Color(0xFF4FA6FF), Color(0xFFFAC23D),
     Color(0xFFED70BD), Color(0xFF53D58B), Color(0xFF59C5C9),
@@ -276,7 +278,7 @@ internal fun WifiAnalyzerScreen(context: Context, modifier: Modifier = Modifier)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             panels.forEach { item ->
                 Column(
-                    Modifier.weight(1f).clickable { panel = item.first }.padding(vertical = 8.dp),
+                    Modifier.weight(1f).heightIn(min = 48.dp).clickable { panel = item.first }.padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(item.second, contentDescription = item.third, tint =
@@ -336,7 +338,8 @@ internal fun WifiAnalyzerScreen(context: Context, modifier: Modifier = Modifier)
                             val tint = wifiPalette[visible.indexOf(ap) % wifiPalette.size]
                             Card(
                                 modifier = Modifier.fillMaxWidth().clickable { details = ap },
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                                shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                             ) {
                                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.Wifi, null, tint = tint, modifier = Modifier.size(30.dp))
@@ -352,7 +355,7 @@ internal fun WifiAnalyzerScreen(context: Context, modifier: Modifier = Modifier)
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             style = MaterialTheme.typography.bodySmall)
                                     }
-                                    Text(ap.rssiDbm.toString() + " dBm", color = tint,
+                                    Text(ap.rssiDbm.toString() + " dBm", color = MaterialTheme.colorScheme.onSurface,
                                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                                     Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -437,7 +440,8 @@ internal fun WifiAnalyzerScreen(context: Context, modifier: Modifier = Modifier)
 
 @Composable
 private fun AnalyzerMessageCard(title: String, message: String, action: String, onAction: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+    Card(shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Default.LocationOn, null, tint = wifiPurple)
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -451,7 +455,8 @@ private fun AnalyzerMessageCard(title: String, message: String, action: String, 
 private fun AnalyzerCard(title: String, subtitle: String, content: @Composable ColumnScope.() -> Unit) {
     Card(
         Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -490,7 +495,7 @@ private fun BestChannelCard(best: WifiChannelRating?, band: WifiBand) {
             Column {
                 Text(if (best.congestion < 0.15) "Good" else if (best.congestion < 0.65) "Moderate" else "Busy",
                     fontWeight = FontWeight.Bold,
-                    color = if (best.congestion < 0.15) Color(0xFF4BD77B) else Color(0xFFF0C24D))
+                    color = if (best.congestion < 0.15) N2K02DashboardTone.GOOD.colorsFor(MaterialTheme.colorScheme.surfaceContainerLow).surfaceInk else N2K02DashboardTone.WARN.colorsFor(MaterialTheme.colorScheme.surfaceContainerLow).surfaceInk)
                 Text("Estimated best · " + band.label + " GHz · " + best.affectedNetworks + " nearby overlapping APs",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Based on signal level, channel width and overlapping frequencies; does not measure router traffic.",

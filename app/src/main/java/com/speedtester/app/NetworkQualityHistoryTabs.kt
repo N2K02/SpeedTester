@@ -1,6 +1,8 @@
 package com.speedtester.app
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -119,7 +121,9 @@ private fun NetworkQualityHistoryPage(context: Context, modifier: Modifier = Mod
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (results.isEmpty()) item {
-            ElevatedCard(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.fillMaxWidth().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -136,9 +140,11 @@ private fun NetworkQualityHistoryPage(context: Context, modifier: Modifier = Mod
             Text("No results for this network type.", style = MaterialTheme.typography.bodyMedium)
         }
         items(filtered, key = { it.timestamp }) { item ->
-            ElevatedCard(
+            Card(
                 onClick = { expanded = if (expanded == item.timestamp) null else item.timestamp },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,

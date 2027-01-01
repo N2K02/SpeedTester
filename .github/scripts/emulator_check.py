@@ -260,7 +260,11 @@ def locked_tile():
 def pages():
     """every page opens, and Back leads to where it came from"""
     tap("Settings", last=True)
+    see("Manage your speed tests")
+    see("App information")
+    screenshot("settings-grouped-light")
     tap("Automation")
+    see("Automatic choices")
     see("Choose the server")
     screenshot("8-automation")
     back()
@@ -269,7 +273,7 @@ def pages():
     screenshot("9-history")
     back()
     tap("Permissions")
-    see("Permission status")
+    see("Location access")
     swipe()
     if sdk() >= 37:
         see("Local network")
@@ -277,10 +281,32 @@ def pages():
     back()
     tap("About & updates")
     see("Experimental updates", 20)
+    # A manual experimental metadata check uses the new native array scanner;
+    # the disposable test restores its original default, never installs an update.
+    tap("Experimental updates")
+    wait_for("shared Rust updater array scanner active in the signed app", lambda:
+        "Rust metadata array scan active" in adb("logcat", "-d", "-s", "N2K02Updater:I", "*:S"), 45)
+    tap("Experimental updates")
     alive(PACKAGE)
     screenshot("11-updates")
     back()
     see("Manage your speed tests")
+    # Test actual grouped settings in dark large-font, and restore the original font.
+    previous_scale = shell("settings get system font_scale").strip()
+    try:
+        shell("cmd uimode night yes; settings put system font_scale 1.3")
+        time.sleep(5)
+        see("Manage your speed tests")
+        see("Automation")
+        screenshot("settings-grouped-dark-large-font")
+        tap("Automation")
+        see("Choose the server")
+        screenshot("automation-dark-large-font")
+        back()
+    finally:
+        shell(("settings delete system font_scale" if previous_scale == "null" else
+            f"settings put system font_scale {previous_scale}") + "; cmd uimode night no")
+        time.sleep(4)
     tap("Quality", last=True)
     time.sleep(3)
     # Run the real bounded ordinary TCP/HTTPS test (no opt-in real video probe).
@@ -295,6 +321,12 @@ def pages():
     see("Run network test", 20)
     ok("actual network quality probe used both Rust kernels in shrunk release")
     screenshot("12-quality")
+    shell("cmd uimode night yes")
+    time.sleep(3)
+    see("Connection score")
+    screenshot("quality-dark")
+    shell("cmd uimode night no")
+    time.sleep(3)
     tap("Wi-Fi", last=True)
     # The real page computes numeric survey ratings even with zero scanned APs.
     # No permission or location state is modified for this gate.

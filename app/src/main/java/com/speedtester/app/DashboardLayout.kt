@@ -15,3 +15,15 @@ internal fun dashboardStatus(status: String, testing: Boolean, hasError: Boolean
         status == "Test complete — history not saved" -> SpeedDashboardStatus.WARN
         else -> SpeedDashboardStatus.NEUTRAL
     }
+
+internal fun detailUseSingleColumn(widthDp: Float, fontScale: Float, itemCount: Int): Boolean =
+    widthDp < itemCount.coerceAtLeast(1) * 104f || fontScale >= 1.3f
+
+internal fun qualityServiceColumns(widthDp: Float, fontScale: Float): Int = when {
+    fontScale >= 1.3f || widthDp < 240f -> 1
+    widthDp >= 480f -> 4
+    else -> 2
+}
+
+internal fun qualityPathAsRows(widthDp: Float, fontScale: Float): Boolean =
+    widthDp < 300f || fontScale >= 1.3f
