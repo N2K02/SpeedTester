@@ -39,6 +39,11 @@ jobs:
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$BT/apksigner" verify "$RUNNER_TEMP/app.apk"
+          "$BT/aapt2" dump xmltree "$RUNNER_TEMP/app.apk" --file AndroidManifest.xml > "$RUNNER_TEMP/host-manifest.txt"
+          test "$(grep -cF 'rikka.shizuku.ShizukuProvider' "$RUNNER_TEMP/host-manifest.txt")" = 1
+          grep -F 'android.permission.INTERACT_ACROSS_USERS_FULL' "$RUNNER_TEMP/host-manifest.txt"
+          grep -F 'com.speedtester.app.shizuku' "$RUNNER_TEMP/host-manifest.txt"
       - name: Start the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

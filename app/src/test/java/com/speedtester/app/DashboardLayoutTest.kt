@@ -61,6 +61,7 @@ class DashboardLayoutTest {
         assertTrue(map.contains("if (light) MapBackground else scheme.background"))
         assertTrue(map.contains("drawImage(image, dstOffset = dstOffset"))
         val night = listOf(File("app/src/main/res/values-night/themes.xml"), File("src/main/res/values-night/themes.xml")).first { it.isFile }.readText()
-        assertTrue(night.contains("android:windowBackground\">#101010"))
+        assertTrue(night.contains("android:windowBackground\">@color/n2k02_window_background"))
+        assertTrue(night.contains("@color/n2k02_control_accent"))
     }
 }

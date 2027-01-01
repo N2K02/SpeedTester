@@ -95,5 +95,8 @@ class SpeedUpdateAdmissionTest {
         assertTrue(source("TestTileService.kt").contains("SpeedUpdateAdmission.shared.beginTileRequest()"))
         assertTrue(source("LiveUpdater.kt").contains("configureAutoInstall(SpeedUpdateAdmission.shared)"))
         assertTrue(source("SpeedTesterApplication.kt").contains("LiveUpdater.init(this)"))
+        val manifest = listOf(File("app/src/main/AndroidManifest.xml"),File("src/main/AndroidManifest.xml")).first { it.isFile }.readText()
+        assertEquals(1, Regex("rikka.shizuku.ShizukuProvider").findAll(manifest).count())
+        assertTrue(manifest.contains("android.permission.INTERACT_ACROSS_USERS_FULL"))
     }
 }

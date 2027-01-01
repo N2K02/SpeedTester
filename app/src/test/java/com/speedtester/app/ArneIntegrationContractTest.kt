@@ -13,7 +13,10 @@ class ArneIntegrationContractTest{
     @Test fun manualConsentAndNoAutomationRoute(){
         val main=source("MainActivity.kt");val dialog=source("ArneLinkTestDialog.kt")
         assertTrue(main.contains("if (!testing && arneEndpoint == null)"))
-        assertTrue(main.contains("onSuccess { arneEndpoint = it }"))
+        assertTrue(main.contains("SpeedUpdateAdmission.shared.begin(\"arne-consent\")"))
+        assertTrue(main.contains("if (arneTicket != null) arneEndpoint = it"))
+        assertTrue(dialog.contains("SpeedUpdateAdmission.shared.begin(\"arne\")"))
+        assertTrue(dialog.contains("invokeOnCompletion { admission.close() }"))
         assertTrue(main.contains("ArneLinkTestDialog(context, endpoint, lifecycleOwner.lifecycle"))
         assertEquals(1,Regex("ArneLinkTestDialog\\(").findAll(main).count())
         assertTrue(main.contains("if (automation.testOnOpen && onWifi && !isMetered(context)) startTest()"))
