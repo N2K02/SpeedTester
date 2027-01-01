@@ -178,6 +178,22 @@ internal object NativeThroughput {
         return HistoryInsight(usual(0), usual(2), r[4].toInt(), r[5].toInt(), r[6].toInt())
     }
 
+    private external fun chooseServerNative(latencies:LongArray,history:DoubleArray):Int
+    private external fun estimateDataNative(rows:DoubleArray,short:Boolean):Int
+
+    internal fun chooseServer(latencies:LongArray,history:DoubleArray):Int? {
+        if(!available||latencies.size !in 1..256||history.size!=latencies.size*10)return null
+        val result=try{chooseServerNative(latencies,history)}
+            catch(_:LinkageError){-1} catch(_:SecurityException){-1}
+        return result.takeIf{it in latencies.indices}
+    }
+    internal fun estimateData(rows:DoubleArray,short:Boolean):Int? {
+        if(!available||rows.size !in 2..20||rows.size%2!=0)return null
+        val result=try{estimateDataNative(rows,short)}
+            catch(_:LinkageError){-1} catch(_:SecurityException){-1}
+        return result.takeIf{it>=10&&it%10==0}
+    }
+
     private external fun latencyMetricsNative(samples: LongArray): DoubleArray?
     private external fun gaugeNative(state: LongArray, now: Long,total: Long,window: Long): Float
     private external fun uploadPolicyNative(kind: Int, previous: Int, nanos: Long, last: Int): Int

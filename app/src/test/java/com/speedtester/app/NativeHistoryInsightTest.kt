@@ -38,6 +38,30 @@ class NativeHistoryInsightTest {
         assertNull(NativeThroughput.decodeHistoryInsight(doubleArrayOf(Double.NaN,0.0,2.0,0.0,0.0,0.0,2.0),3))
     }
 
+    @Test fun serverChoiceAndDataEstimateMatchManagedReference(){
+        val rng=Random(278)
+        fun server(i:Int,latency:Long?)=NdtServerCandidate("s$i","Fixture","MU","Mauritius",
+            "https://example.invalid/upload","https://example.invalid/upload",latencyMs=latency,serverId="s$i")
+        repeat(500){round->
+            val servers=List(1+round%8){i->server(i,if((i+round)%5==0)null else rng.nextLong(0,100))}
+            val history=List(round%90){i->
+                observation(rng.nextInt(-2,250).toDouble(),rng.nextInt(0,80).toDouble(),
+                    server="s${rng.nextInt(8)} · Fixture",ssid=if(i%7==0)"Other" else "Home")
+            }
+            val expected=ServerChoice.automatic(servers,history,"Wi-Fi","Home",false)
+            assertEquals(expected,ServerChoice.automatic(servers,history,"Wi-Fi","Home"))
+            if(expectedNative)assertNotNull(ServerChoice.nativeIndex(servers,history,"Wi-Fi","Home"))
+            for(short in listOf(false,true))
+                assertEquals(DataUse.estimateMb(history,"Wi-Fi",short,false),DataUse.estimateMb(history,"Wi-Fi",short))
+        }
+        if(expectedNative){
+            assertEquals(20,NativeThroughput.estimateData(doubleArrayOf(15.0,0.0),true))
+            assertEquals(0,NativeThroughput.chooseServer(longArrayOf(-1),DoubleArray(10)))
+        }
+        assertNull(NativeThroughput.estimateData(doubleArrayOf(1.0,-1.0),true))
+        assertNull(NativeThroughput.chooseServer(longArrayOf(1),DoubleArray(10){Double.NaN}))
+    }
+
     @Test fun measureCompleteFindingsWithPackingAndJni() {
         if (!expectedNative) return
         val latest=observation(20.0,5.0,signal="-81 dBm")

@@ -172,7 +172,28 @@ internal object ServerChoice {
      * Without enough earlier tests, the one that answers quickest: the slowest part of a test should
      * be the connection and not the server.
      */
-    fun automatic(servers: List<NdtServerCandidate>, history: List<TestResult>, networkType: String, ssid: String): NdtServerCandidate? {
+    fun automatic(servers: List<NdtServerCandidate>, history: List<TestResult>, networkType: String, ssid: String,
+                  allowNative:Boolean=true): NdtServerCandidate? {
+        if(allowNative) nativeIndex(servers,history,networkType,ssid)?.let{return servers[it]}
+        return automaticManaged(servers,history,networkType,ssid)
+    }
+    internal fun nativeIndex(servers:List<NdtServerCandidate>,history:List<TestResult>,networkType:String,ssid:String):Int?{
+        if(servers.size !in 1..256)return null
+        if(servers.any{(it.latencyMs?:0L)<0})return null
+        val latencies=LongArray(servers.size){servers[it].latencyMs?:-1L}
+        val data=DoubleArray(servers.size*10)
+        val groups=HashMap<String,MutableList<Double>>()
+        for(s in servers)if(s.latencyMs!=null)groups.getOrPut(s.host){ArrayList(10)}
+        for(t in history){
+            if(t.networkType!=networkType||(networkType=="Wi-Fi"&&t.wifiSsid!=ssid)||!(t.download>0.0))continue
+            val group=groups[hostOf(t)]?:continue
+            if(group.size<10)group.add(t.download)
+        }
+        for((i,s) in servers.withIndex())if(s.latencyMs!=null)
+            groups[s.host]?.forEachIndexed{j,v->data[i*10+j]=v}
+        return NativeThroughput.chooseServer(latencies,data)
+    }
+    private fun automaticManaged(servers: List<NdtServerCandidate>, history: List<TestResult>, networkType: String, ssid: String): NdtServerCandidate? {
         val answering = servers.filter { it.latencyMs != null }
         val here = history.filter { it.networkType == networkType && (networkType != "Wi-Fi" || it.wifiSsid == ssid) }
         val proven = answering.mapNotNull { server ->
@@ -190,9 +211,14 @@ internal object DataUse {
     private const val FULL_SECONDS = 12.0
     private const val SHORT_SECONDS = 8.0
 
-    fun estimateMb(history: List<TestResult>, networkType: String, short: Boolean): Int? {
-        val here = history.filter { it.networkType == networkType && it.download > 0 }.take(10)
+    fun estimateMb(history: List<TestResult>, networkType: String, short: Boolean, allowNative:Boolean=true): Int? {
+        val here = history.asSequence().filter { it.networkType == networkType && it.download > 0 }.take(10).toList()
         if (here.isEmpty()) return null
+        if(allowNative){
+            val rows=DoubleArray(here.size*2)
+            here.forEachIndexed{i,t->rows[i*2]=t.download;rows[i*2+1]=t.upload}
+            NativeThroughput.estimateData(rows,short)?.let{return it}
+        }
         val seconds = if (short) SHORT_SECONDS else FULL_SECONDS
         val each = here.map { (it.download + it.upload) * seconds / 8 }.sorted()
         return (each[each.size / 2] / 10).roundToInt().coerceAtLeast(1) * 10

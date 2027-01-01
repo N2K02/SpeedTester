@@ -656,3 +656,90 @@ mod session_tests {
         assert_eq!(speedtester_upload_policy(3,0,0,0),-1);
     }
 }
+
+
+// Local server-history policy. Each candidate receives the first ten positive
+// historical downloads, zero padded. Only numbers cross JNI, no SSID or host.
+fn choose_server(latencies:&[i64], history:&[f64])->Option<i32>{
+    if latencies.is_empty() || latencies.len()>256 || history.len()!=latencies.len()*10 ||
+        latencies.iter().any(|&v|v< -1) ||
+        history.iter().any(|v| !v.is_finite() || *v<0.0 || *v>1e9) {return None;}
+    let mut quickest:Option<usize>=None;
+    let mut proven:Option<(usize,f64)>=None;
+    for (i,&latency) in latencies.iter().enumerate(){
+        if latency<0 {continue;}
+        if quickest.map_or(true,|j|latency<latencies[j]){quickest=Some(i);}
+        let mut values=[0.0;10];let mut n=0;
+        for &v in &history[10*i..10*i+10]{
+            if v>0.0{values[n]=v;n+=1;}
+        }
+        if n<2 {continue;}
+        // Bounded insertion sort; same upper median as the managed policy.
+        for k in 1..n {let v=values[k];let mut j=k;
+            while j>0&&values[j-1]>v{values[j]=values[j-1];j-=1;}
+            values[j]=v;
+        }
+        let median=values[n/2];
+        if proven.map_or(true,|(_,best)|median>best){proven=Some((i,median));}
+    }
+    Some(proven.map(|(i,_)|i).or(quickest).unwrap_or(0) as i32)
+}
+
+/// SAFETY: JNI owns two disjoint initialized numeric buffers for this call.
+#[no_mangle]
+pub unsafe extern "C" fn speedtester_choose_server(latencies:*const i64,n:usize,history:*const f64,m:usize)->i32{
+    if latencies.is_null()||history.is_null()||n==0||n>256||m!=n*10{return -1;}
+    choose_server(unsafe{core::slice::from_raw_parts(latencies,n)},
+        unsafe{core::slice::from_raw_parts(history,m)}).unwrap_or(-1)
+}
+
+// Data estimate uses the same upper median and rounding to ten MB.
+// Unexpected inputs defer to the managed implementation.
+fn estimate_data(rows:&[f64],short:bool)->Option<i32>{
+    if rows.is_empty()||rows.len()>20||rows.len()%2!=0{return None;}
+    let mut estimates=[0.0;10];let n=rows.len()/2;
+    let seconds=if short{8.0}else{12.0};
+    for (i,r) in rows.chunks_exact(2).enumerate(){
+        if !r[0].is_finite()||!r[1].is_finite()||r[0]<=0.0||r[0]>1e8||r[1]<0.0||r[1]>1e8{return None;}
+        estimates[i]=(r[0]+r[1])*seconds/8.0;
+    }
+    for i in 1..n {let v=estimates[i];let mut j=i;
+        while j>0&&estimates[j-1]>v{estimates[j]=estimates[j-1];j-=1;}
+        estimates[j]=v;
+    }
+    let value=estimates[n/2]/10.0;
+    let base=value as i32;
+    let rounded=base+if value-base as f64>=0.5{1}else{0};
+    rounded.max(1).checked_mul(10)
+}
+
+/// SAFETY: JNI provides a bounded read-only initialized array.
+#[no_mangle]
+pub unsafe extern "C" fn speedtester_estimate_data(rows:*const f64,n:usize,short:bool)->i32{
+    if rows.is_null()||n==0||n>20||n%2!=0{return -1;}
+    estimate_data(unsafe{core::slice::from_raw_parts(rows,n)},short).unwrap_or(-1)
+}
+
+#[cfg(test)]
+mod choice_tests{
+    use super::*;
+    #[test]fn proven_upper_median_and_first_tie_win(){
+        let mut a=[0.0;30];a[0]=60.;a[1]=62.;a[10]=100.;a[11]=120.;a[20]=500.;a[21]=500.;
+        assert_eq!(choose_server(&[3,9,-1],&a),Some(1));
+        a[11]=62.;a[10]=61.;
+        assert_eq!(choose_server(&[3,9,-1],&a),Some(0));
+        assert_eq!(choose_server(&[-1,9,2],&[0.;30]),Some(2));
+        assert_eq!(choose_server(&[-1,-1,-1],&a),Some(0));
+        assert!(choose_server(&[1],&[f64::NAN;10]).is_none());
+        assert!(choose_server(&[1],&[0.;9]).is_none());
+    }
+    #[test]fn metered_estimate_rounding_and_bounds(){
+        assert_eq!(estimate_data(&[60.,20.],false),Some(120));
+        assert_eq!(estimate_data(&[60.,20.],true),Some(80));
+        assert_eq!(estimate_data(&[1.,0.],true),Some(10));
+        assert_eq!(estimate_data(&[15.,0.],true),Some(20));
+        assert_eq!(estimate_data(&[1.,0.,25.,0.],true),Some(30));
+        assert_eq!(estimate_data(&[1.,-1.],true),None);
+        assert_eq!(estimate_data(&[f64::INFINITY,0.],true),None);
+    }
+}

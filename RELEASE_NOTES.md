@@ -1,9 +1,9 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-69-run-477 -->
+<!-- Compared with: experimental-pr-69-run-478 -->
 
-- Improved: Update status cards now use neutral surfaces while action buttons follow Android’s system accent.
+- Changed: Automatic server choice and estimated mobile data usage use bounded Rust processing, with the same historical selection and rounding rules.
 
 ## Stable
 <!-- Compared with: v11.0 -->

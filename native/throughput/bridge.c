@@ -142,3 +142,30 @@ extern int32_t speedtester_upload_policy(int32_t,int32_t,int64_t,int32_t);
 JNIEXPORT jint JNICALL Java_com_speedtester_app_NativeThroughput_uploadPolicyNative(JNIEnv *env,jobject receiver,jint kind,jint previous,jlong nanos,jint last){
     (void)env;(void)receiver;return speedtester_upload_policy(kind,previous,nanos,last);
 }
+
+
+extern int32_t speedtester_choose_server(const int64_t*,size_t,const double*,size_t);
+JNIEXPORT jint JNICALL Java_com_speedtester_app_NativeThroughput_chooseServerNative(
+    JNIEnv *env,jobject receiver,jlongArray latencies,jdoubleArray history){
+    (void)receiver;if(!latencies||!history)return -1;
+    jsize n=(*env)->GetArrayLength(env,latencies);
+    if(n<1||n>256||(*env)->GetArrayLength(env,history)!=n*10)return -1;
+    jlong raw[256];int64_t latency[256];jdouble rows[2560];
+    (*env)->GetLongArrayRegion(env,latencies,0,n,raw);
+    if((*env)->ExceptionCheck(env))return -1;
+    (*env)->GetDoubleArrayRegion(env,history,0,n*10,rows);
+    if((*env)->ExceptionCheck(env))return -1;
+    for(jsize i=0;i<n;i++)latency[i]=raw[i];
+    return speedtester_choose_server(latency,(size_t)n,rows,(size_t)n*10);
+}
+extern int32_t speedtester_estimate_data(const double*,size_t,bool);
+JNIEXPORT jint JNICALL Java_com_speedtester_app_NativeThroughput_estimateDataNative(
+    JNIEnv *env,jobject receiver,jdoubleArray values,jboolean short_test){
+    (void)receiver;if(!values)return -1;
+    jsize n=(*env)->GetArrayLength(env,values);
+    if(n<2||n>20||n%2!=0)return -1;
+    jdouble rows[20];
+    (*env)->GetDoubleArrayRegion(env,values,0,n,rows);
+    if((*env)->ExceptionCheck(env))return -1;
+    return speedtester_estimate_data(rows,(size_t)n,short_test==JNI_TRUE);
+}
