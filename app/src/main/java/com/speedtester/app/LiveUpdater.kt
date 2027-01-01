@@ -14,8 +14,9 @@ internal object LiveUpdater {
     private lateinit var app: Context
     private var instance: UpdaterController? = null
     val experimentalEnabled = MutableStateFlow(false)
-    val installGuard = UpdateInstallGuard { true }
+    val installGuard = UpdateInstallGuard { SpeedUpdateAdmission.shared.mayInstallManually() }
 
+    @Synchronized
     fun init(context: Context) {
         app = context.applicationContext
         if (instance != null) return
@@ -41,12 +42,12 @@ internal object LiveUpdater {
         ),
 
         offerPreferences = prefs(),
-    )
+    ).also { it.configureAutoInstall(SpeedUpdateAdmission.shared) }
 
     val controller: UpdaterController get() = requireNotNull(instance)
 
     fun setExperimentalEnabled(enabled: Boolean) {
-        if (enabled == experimentalEnabled.value) return
+        if (enabled == experimentalEnabled.value || controller.autoInstallRunning.value) return
         controller.cancel()
         prefs().edit().putBoolean("experimentalEnabled", enabled).apply()
         experimentalEnabled.value = enabled

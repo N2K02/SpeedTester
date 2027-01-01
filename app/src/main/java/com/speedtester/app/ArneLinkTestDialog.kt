@@ -87,7 +87,11 @@ internal fun ArneLinkTestDialog(context:Context,server:URI,lifecycle:Lifecycle,
             }
         }},
         confirmButton={
-            Button(enabled=!running&&MeasurementLease.available,onClick={
+            Button(enabled=!running&&MeasurementLease.available,onClick=start@{
+                val admission=SpeedUpdateAdmission.shared.begin("arne") ?: run {
+                    error=SpeedUpdateAdmission.WAIT_MESSAGE
+                    return@start
+                }
                 val selected=mode
                 result=null;error=null;running=true
                 val controller=ArneLinkProbe();probe=controller
@@ -96,7 +100,7 @@ internal fun ArneLinkTestDialog(context:Context,server:URI,lifecycle:Lifecycle,
                     catch(e:CancellationException){throw e}
                     catch(_:Exception){error="Test unavailable, stopped, or connection changed. No mixed-route result saved."}
                     finally{running=false}
-                }
+                }.also { it.invokeOnCompletion { admission.close() } }
             }){Text(if(running)"Testing…" else if(mode==MeasurementMode.WIFI_ONLY)"Start Wi-Fi test" else "Allow mobile & start")}
         },
         dismissButton={TextButton(onClick={stop();onDismiss()}){Text(if(running)"Stop" else "Close")}}

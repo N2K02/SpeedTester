@@ -30,12 +30,12 @@ internal fun HomeShortcut(
     ) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(
-                color = if (light) accent.copy(alpha = 0.17f) else scheme.surfaceContainerHigh,
+                color = if (light) scheme.primaryContainer else scheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, null, tint = if (light) accent else scheme.onSurfaceVariant, modifier = Modifier.size(23.dp))
+                    Icon(icon, null, tint = if (light) scheme.onPrimaryContainer else accent, modifier = Modifier.size(23.dp))
                 }
             }
             Spacer(Modifier.width(9.dp))

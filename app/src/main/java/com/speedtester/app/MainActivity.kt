@@ -64,6 +64,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -113,21 +116,58 @@ data class TestResult(val date: String, val download: Double, val upload: Double
 class MainActivity : ComponentActivity() {
     /** The Quick Settings tile asked for a test that hasn't started yet. */
     private var testWanted by mutableStateOf(false)
+    private var admitted by mutableStateOf<Boolean?>(null)
+    private var foregroundTicket: AutoCloseable? = null
+    private var tileTicket: AutoCloseable? = null
 
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); LiveUpdater.init(this); AppLog.init(applicationContext); takeTileRequest(intent); setContent { SpeedTesterApp(this, testWanted) { testWanted = false } } }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppLog.init(applicationContext)
+        takeTileRequest(intent)
+        setContent {
+            if (admitted == true) SpeedTesterApp(this, testWanted) {
+                testWanted = false
+                tileTicket?.close()
+                tileTicket = null
+            } else if (admitted == false) N2K02Theme { Text(SpeedUpdateAdmission.WAIT_MESSAGE, Modifier.padding(24.dp)) }
+        }
+    }
+    override fun onStart() {
+        super.onStart()
+        foregroundTicket = SpeedUpdateAdmission.shared.begin("foreground")
+        admitted = foregroundTicket != null
+    }
+    override fun onStop() {
+        super.onStop()
+        foregroundTicket?.close()
+        foregroundTicket = null
+    }
+    override fun onDestroy() {
+        tileTicket?.close()
+        tileTicket = null
+        foregroundTicket?.close()
+        foregroundTicket = null
+        super.onDestroy()
+    }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeTileRequest(intent)
     }
     private fun takeTileRequest(intent: Intent?) {
-        // Another app can send an intent with contents that can't be read here.
-        val key = runCatching { intent?.getStringExtra(TestRequest.EXTRA_KEY) }.getOrNull()
-        if (TestRequest.fromTile.take(key, android.os.SystemClock.elapsedRealtime())) testWanted = true
+        val key = runCatching { intent?.getStringExtra(TestRequest.EXTRA_KEY) }.getOrNull() ?: return
+        val admission = SpeedUpdateAdmission.shared.begin("tile-accepted") ?: return
+        if (TestRequest.fromTile.take(key, android.os.SystemClock.elapsedRealtime())) {
+            SpeedUpdateAdmission.shared.consumeTileRequest()
+            tileTicket?.close()
+            tileTicket = admission
+            testWanted = true
+        } else admission.close()
     }
     override fun onResume() {
         super.onResume()
-        LiveUpdater.onResume(this)
+        if (admitted == true) LiveUpdater.onResume(this)
     }
+
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -165,6 +205,10 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
     LaunchedEffect(Unit) { requestDeviceLocation(context, onDeviceLocation) }
     var discoveryRound by remember { mutableIntStateOf(0) }
     LaunchedEffect(discoveryRound) {
+        val admission = SpeedUpdateAdmission.shared.begin("discovery") ?: run {
+            serversError = SpeedUpdateAdmission.WAIT_MESSAGE
+            return@LaunchedEffect
+        }
         serversLoading = true
         serversError = ""
         serverDiscoveryStatus = "Discovering Mauritius servers…"
@@ -181,7 +225,7 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
             serversError = e.message ?: "Unable to discover compatible servers"
             serverDiscoveryMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - discoveryStarted)
             serverDiscoveryStatus = "Failed"
-        } finally { serversLoading = false }
+        } finally { serversLoading = false; admission.close() }
     }
     val serversWithDistance = remember(availableServers, distanceOrigin) {
         availableServers.map { candidate ->
@@ -306,8 +350,19 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
     var runningTest by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var askMobileData by remember { mutableStateOf(false) }
     var arneEndpoint by remember { mutableStateOf<java.net.URI?>(null) }
-    val startTest: () -> Unit = {
+    var consentTicket by remember { mutableStateOf<AutoCloseable?>(null) }
+    var arneTicket by remember { mutableStateOf<AutoCloseable?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { consentTicket?.close(); arneTicket?.close() }
+    }
+    val startTest: () -> Unit = start@{
         if (!testing && arneEndpoint == null) {
+            val admission = SpeedUpdateAdmission.shared.begin("ordinary") ?: run {
+                error = SpeedUpdateAdmission.WAIT_MESSAGE
+                return@start
+            }
+            runningTest = null
+            try {
             gaugeLiveMbps = 0f
             gaugeUpload = false; liveDownloadMbps = 0f; liveUploadMbps = 0f; downloadPhaseMbps = null; uploadPhaseMbps = null; testing = true; error = null; progress = 0f; loggedPhase = ""; livePing = -1L; liveJitter = 0.0; downloadAverage = 0.0; downloadPeak = 0.0; uploadAverage = 0.0; uploadPeak = 0.0; loadedPing = -1L; loadedJitter = 0.0; failedProbes = 0; probeCount = 0; downloadSamples.clear(); uploadSamples.clear(); status = "Preparing test…"; activityLog.clear(); activityLog.add("Validating Mauritius Ookla server"); activityLog.add("Preparing HTTPS throughput and latency probes"); activityLog.add("Directory: " + endpoint.trim()); while (activityLog.size > 8) activityLog.removeAt(0)
                                 logDiagnostic("========== SPEED TEST START ==========")
@@ -445,14 +500,28 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                 }
             }
             runningTest = testJob
+            testJob.invokeOnCompletion {
+                if (watchingNetwork) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+                admission.close()
+            }
             networkCancellation.attach(testJob)
             // Check after registration too, in case the default network changed immediately.
             if (connectivity.activeNetwork != networkAtStart) networkCancellation.networkChanged()
+            } catch (failure: Exception) {
+                // If launch was reached, completion owns the ticket; don't
+                // release it ahead of actual cancellation/teardown.
+                val active = runningTest?.takeIf { it.isActive }
+                if (active != null) active.cancel() else { testing = false; admission.close() }
+                error = "Unable to start speed test"
+            }
         }
     }
     val askOrStart: () -> Unit = {
         if (arneEndpoint == null) {
-            if (automation.askOnMetered && isMetered(context)) { askMobileData = true } else { startTest() }
+            if (automation.askOnMetered && isMetered(context)) {
+                if (consentTicket == null) consentTicket = SpeedUpdateAdmission.shared.begin("mobile-consent")
+                if (consentTicket != null) askMobileData = true else error = SpeedUpdateAdmission.WAIT_MESSAGE
+            } else { startTest() }
         }
     }
     // A dark screen slows the radio down and would spoil the measurement.
@@ -464,9 +533,12 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
     var openedTest by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(selectedServerLive != null) {
         if (selectedServerLive != null && !openedTest) {
-            openedTest = true
-            val onWifi = withContext(Dispatchers.IO) { readNetworkInfo(context).type } == "Wi-Fi"
-            if (automation.testOnOpen && onWifi && !isMetered(context)) startTest()
+            val admission = SpeedUpdateAdmission.shared.begin("test-on-open") ?: return@LaunchedEffect
+            try {
+                openedTest = true
+                val onWifi = withContext(Dispatchers.IO) { readNetworkInfo(context).type } == "Wi-Fi"
+                if (automation.testOnOpen && onWifi && !isMetered(context)) startTest()
+            } finally { admission.close() }
         }
     }
     // From the Quick Settings tile: same path as the Start button, so mobile data is still asked about.
@@ -477,7 +549,7 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
         showUpdateDetails = false
         selectedHistory = null
         when (TileStart.next(testing, selectedServerLive != null, !serversLoading && serversError.isNotEmpty(), searchedAgain)) {
-            TileStart.START -> { openedTest = true; searchedAgain = false; onTestHandled(); askOrStart() }
+            TileStart.START -> { openedTest = true; searchedAgain = false; askOrStart(); onTestHandled() }
             TileStart.SEARCH_AGAIN -> { searchedAgain = true; discoveryRound++ }
             TileStart.GIVE_UP -> { searchedAgain = false; onTestHandled() }
             TileStart.WAIT -> Unit
@@ -491,14 +563,32 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
     BackHandler(enabled = activeTab == 3 && showUpdateDetails) { showUpdateDetails = false }
     BackHandler(enabled = activeTab == 1 || activeTab == 2) { activeTab = 3 }
     N2K02Theme { N2K02DashboardTheme {
+        val activeBackground = MaterialTheme.colorScheme.background
+        androidx.compose.runtime.SideEffect {
+            (context as? ComponentActivity)?.window?.let { window ->
+                val color = activeBackground.toArgb()
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
+                window.decorView.setBackgroundColor(color)
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = color
+                if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = activeBackground.luminance() > .5f
+                    isAppearanceLightNavigationBars = activeBackground.luminance() > .5f
+                }
+            }
+        }
         arneEndpoint?.let { endpoint ->
             ArneLinkTestDialog(context, endpoint, lifecycleOwner.lifecycle,
-                onDismiss = { arneEndpoint = null }, onLog = { message -> logDiagnostic(message) })
+                onDismiss = { arneEndpoint = null; arneTicket?.close(); arneTicket = null }, onLog = { message -> logDiagnostic(message) })
         }
         if (askMobileData) MobileDataQuestion(
             estimateMb = DataUse.estimateMb(history, netInfo.type, automation.shortOnMetered),
-            start = { askAgain -> askMobileData = false; automation.askOnMetered = askAgain; startTest() },
-            cancel = { askMobileData = false },
+            start = { askAgain ->
+                askMobileData = false; automation.askOnMetered = askAgain; startTest()
+                consentTicket?.close(); consentTicket = null
+            },
+            cancel = { askMobileData = false; consentTicket?.close(); consentTicket = null },
         )
         Scaffold(
             topBar = {
@@ -577,7 +667,10 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                             onClick = {
                                 if (!testing) selectedServerLive?.let { server ->
                                     runCatching { SpeedEngine.arneEndpoint(server) }
-                                        .onSuccess { arneEndpoint = it }
+                                        .onSuccess {
+                                            if (arneTicket == null) arneTicket = SpeedUpdateAdmission.shared.begin("arne-consent")
+                                            if (arneTicket != null) arneEndpoint = it else error = SpeedUpdateAdmission.WAIT_MESSAGE
+                                        }
                                         .onFailure { error = "Selected ARNE test endpoint unavailable" }
                                 }
                             },
@@ -792,17 +885,17 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             HomeShortcut(Icons.Default.Wifi, "Wi-Fi Analyser", "Nearby networks",
-                                Color(0xFF9C65EE), { activeTab = 5 }, Modifier.weight(1f))
+                                MaterialTheme.colorScheme.primary, { activeTab = 5 }, Modifier.weight(1f))
                             HomeShortcut(Icons.Default.History, "Results", "Test history",
-                                Color(0xFFF36BA3), { activeTab = 1 }, Modifier.weight(1f))
+                                MaterialTheme.colorScheme.primary, { activeTab = 1 }, Modifier.weight(1f))
                         }
                     }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             HomeShortcut(Icons.Default.Bolt, "Test Servers", "Mauritius servers",
-                                Color(0xFF38D19A), { activeTab = 6 }, Modifier.weight(1f))
+                                MaterialTheme.colorScheme.primary, { activeTab = 6 }, Modifier.weight(1f))
                             HomeShortcut(Icons.Default.NetworkCheck, "Network Info", "SSID and details",
-                                Color(0xFF8D9BB6), { activeTab = 7 }, Modifier.weight(1f))
+                                MaterialTheme.colorScheme.primary, { activeTab = 7 }, Modifier.weight(1f))
                         }
                     }
                 }

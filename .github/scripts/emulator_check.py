@@ -7,6 +7,10 @@ against a listed server, the question before mobile data is used, and every page
 import sys
 import os
 import hashlib
+import collections
+import re
+import shlex
+import struct
 import json
 from pathlib import Path
 import subprocess
@@ -88,6 +92,8 @@ def stops():
     # The gauge keeps moving, so the screen can't be read; the Stop button takes Start's place.
     shell(f"input tap {x} {y}")
     see("Test stopped", 20)
+    wait_for("actual production ordinary session admission and teardown", lambda:
+        all(marker in adb("logcat", "-d", "-s", "SpeedTester-UPDATE-GUARD:D", "*:S") for marker in ("BEGIN ordinary", "END ordinary")), 20)
     if awake():
         raise CheckFailed("the screen is kept on after the test")
     ok("the screen may turn off again")
@@ -151,6 +157,8 @@ def arne_manual_consent():
     where(START)
     if awake():
         raise CheckFailed("ARNE starts a test before explicit consent")
+    wait_for("actual pending ARNE consent reserves and releases update admission", lambda:
+        all(marker in adb("logcat", "-d", "-s", "SpeedTester-UPDATE-GUARD:D", "*:S") for marker in ("BEGIN arne-consent", "END arne-consent")), 20)
     ok("ARNE native JNI loads and manual consent/cancel works in release")
 
 
@@ -162,6 +170,8 @@ def asks():
     see("Test on mobile data?")
     screenshot("7-mobile-data")
     tap("Cancel")
+    wait_for("actual pending mobile consent reserves and releases update admission", lambda:
+        all(marker in adb("logcat", "-d", "-s", "SpeedTester-UPDATE-GUARD:D", "*:S") for marker in ("BEGIN mobile-consent", "END mobile-consent")), 20)
     shell("svc wifi enable")
     time.sleep(6)
     where(START)
@@ -372,6 +382,8 @@ def pages():
         return "TCP summary engine: rust" in lines and "HTTPS score engine: rust" in lines
     wait_for("completed quality measurement uses Rust TCP and HTTPS score", quality_native, 100)
     see("Run network test", 20)
+    wait_for("actual Quality session admission and completed teardown", lambda:
+        all(marker in adb("logcat", "-d", "-s", "SpeedTester-UPDATE-GUARD:D", "*:S") for marker in ("BEGIN quality", "END quality")), 20)
     ok("actual network quality probe used both Rust kernels in shrunk release")
     screenshot("12-quality")
     shell("cmd uimode night yes")
@@ -394,6 +406,76 @@ def pages():
     time.sleep(2)
 
 
+def platform_rgb(role, mode):
+    value = shell(f"cmd overlay lookup android android:color/system_{role}_{mode}")
+    matches = re.findall(r"(?:#|0x)([0-9a-fA-F]{8}|[0-9a-fA-F]{6})(?![0-9a-fA-F])", value)
+    if not matches:
+        raise CheckFailed(f"Android system role unavailable: {role}/{mode}: {value}")
+    rgb = matches[-1]
+    if len(rgb) == 8 and rgb[:2].lower() != "ff":
+        raise CheckFailed(f"Non-opaque Android role {role}: {value}")
+    return tuple(bytes.fromhex(rgb[-6:]))
+
+
+def system_palettes():
+    """The real signed app renders actual live Android color/selected roles on neutral dark surfaces."""
+    if sdk() < 34:
+        raise CheckFailed("System adaptive palette fixture requires the configured API34+ emulator")
+    original = shell("settings get secure theme_customization_overlay_packages").strip()
+    tap("Settings", last=True)
+    see("Manage your speed tests")
+    def capture(mode, seed, previous, label):
+        payload = json.dumps({"android.theme.customization.system_palette": seed,
+                              "android.theme.customization.theme_style": "TONAL_SPOT"})
+        shell("settings put secure theme_customization_overlay_packages " + shlex.quote(payload))
+        def actual():
+            primary = platform_rgb("primary", mode)
+            selected = platform_rgb("secondary_container", mode)
+            if previous and (primary == previous[0] or selected == previous[1]):
+                return None
+            data = adb("exec-out", "screencap", binary=True)
+            w,h = struct.unpack_from("<II", data)
+            raw = data[-w*h*4:]
+            colors = collections.Counter(zip(raw[0::4], raw[1::4], raw[2::4]))
+            if colors[primary] < 20 or colors[selected] < 50:
+                return None
+            if mode == "dark" and colors[(16,16,16)] < w*h*.02:
+                return None
+            return primary,selected
+        result = wait_for(f"actual {mode} {seed} Android roles painted in signed SpeedTester", actual, 50)
+        screenshot(label)
+        print(f"Actual SpeedTester {mode}: primary={result[0]} selected={result[1]}")
+        return result
+    try:
+        shell("cmd uimode night yes")
+        dark_a = capture("dark", "006E3C", None, "system-dark-a")
+        capture("dark", "B3261E", dark_a, "system-dark-b")
+        shell("cmd uimode night no")
+        light_b = capture("light", "B3261E", None, "system-light-b")
+        capture("light", "006E3C", light_b, "system-light-a")
+        tap("Automation")
+        see("Choose the server")
+        back()
+        # Actual user navigation remains admitted; only no work and no UI can
+        # report idle. This is the same lock queried by the updater's lease.
+        adb("logcat", "-c")
+        shell("input keyevent HOME")
+        wait_for("real foreground departure leaves production update guard idle", lambda:
+            "END foreground pending=0 idle=true" in adb("logcat", "-d", "-s", "SpeedTester-UPDATE-GUARD:D", "*:S"), 30)
+        launch(PACKAGE, ".MainActivity")
+        wait_for("real foreground interaction blocks idle update", lambda:
+            "BEGIN foreground" in adb("logcat", "-d", "-s", "SpeedTester-UPDATE-GUARD:D", "*:S"), 20)
+        tap("Speed", last=True)
+        where(START)
+    finally:
+        if original == "null":
+            shell("settings delete secure theme_customization_overlay_packages")
+        else:
+            shell("settings put secure theme_customization_overlay_packages " + shlex.quote(original))
+        shell("cmd uimode night no")
+        time.sleep(2)
+
+
 def stable_baseline():
     """Measure the verified stable build on this emulator before installing the Rust candidate."""
     stable = os.environ.get("STABLE_APK")
@@ -411,8 +493,8 @@ def stable_baseline():
 if __name__ == "__main__":
     subprocess.check_call([sys.executable, ".github/scripts/test_reliability.py"])
     subprocess.check_call([sys.executable, ".github/scripts/test_verify_rust_apk.py"])
-    run(PACKAGE, [stable_baseline, starts, vibrates, stops, measures, measures_saved_history, tile, locked_tile, asks, arne_manual_consent, pages]
-        if os.environ.get("STABLE_APK") else [starts, vibrates, stops, measures, measures_saved_history, tile, locked_tile, asks, arne_manual_consent, pages])
+    run(PACKAGE, [stable_baseline, starts, vibrates, stops, measures, measures_saved_history, tile, locked_tile, asks, arne_manual_consent, pages, system_palettes]
+        if os.environ.get("STABLE_APK") else [starts, vibrates, stops, measures, measures_saved_history, tile, locked_tile, asks, arne_manual_consent, pages, system_palettes])
     ui_variant(PACKAGE, OUT, "Quit")
     quit_point = tap_target(PACKAGE, "Quit")
     _, x, y = where(START)

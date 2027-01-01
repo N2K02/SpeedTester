@@ -54,7 +54,7 @@ class DashboardLayoutTest {
         val rate = File(root, "SpeedRateCards.kt").readText()
         assertTrue(rate.contains("if (light) tint.copy(alpha = 0.07f) else scheme.surfaceContainerHigh"))
         val shortcuts = File(root, "SpeedHomeShortcuts.kt").readText()
-        assertTrue(shortcuts.contains("if (light) accent.copy(alpha = 0.17f) else scheme.surfaceContainerHigh"))
+        assertTrue(shortcuts.contains("if (light) scheme.primaryContainer else scheme.surfaceContainerHigh"))
         val quality = File(root, "NetworkQualityPage.kt").readText()
         assertTrue(quality.contains("if (light) tint.copy(alpha = .12f) else QualitySurfaceRaised"))
         val map = File(root, "OsmMap.kt").readText()

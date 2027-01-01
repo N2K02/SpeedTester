@@ -140,8 +140,12 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
             job?.cancel()
         }
     }
-    val startTest: () -> Unit = {
+    val startTest: () -> Unit = start@{
         if (!running) {
+            val admission = SpeedUpdateAdmission.shared.begin("quality") ?: run {
+                failure = SpeedUpdateAdmission.WAIT_MESSAGE
+                return@start
+            }
             // Set the flag before dispatching the coroutine so two fast taps cannot start parallel probes.
             running = true
             progress = 0f
@@ -192,7 +196,7 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
                     running = false
                     job = null
                 }
-            }
+            }.also { it.invokeOnCompletion { admission.close() } }
         }
     }
     val cancelTest: () -> Unit = {
