@@ -49,4 +49,18 @@ class DashboardLayoutTest {
         assertFalse(qualityPathAsRows(300f, 1f))
         assertTrue(qualityPathAsRows(600f, 1.3f))
     }
+    @Test fun darkOwnedSurfacesAreNeutralAndLightKeepsOriginalPalette() {
+        val root = listOf(File("app/src/main/java/com/speedtester/app"), File("src/main/java/com/speedtester/app")).first { it.isDirectory }
+        val rate = File(root, "SpeedRateCards.kt").readText()
+        assertTrue(rate.contains("if (light) tint.copy(alpha = 0.07f) else scheme.surfaceContainerHigh"))
+        val shortcuts = File(root, "SpeedHomeShortcuts.kt").readText()
+        assertTrue(shortcuts.contains("if (light) accent.copy(alpha = 0.17f) else scheme.surfaceContainerHigh"))
+        val quality = File(root, "NetworkQualityPage.kt").readText()
+        assertTrue(quality.contains("if (light) tint.copy(alpha = .12f) else QualitySurfaceRaised"))
+        val map = File(root, "OsmMap.kt").readText()
+        assertTrue(map.contains("if (light) MapBackground else scheme.background"))
+        assertTrue(map.contains("drawImage(image, dstOffset = dstOffset"))
+        val night = listOf(File("app/src/main/res/values-night/themes.xml"), File("src/main/res/values-night/themes.xml")).first { it.isFile }.readText()
+        assertTrue(night.contains("android:windowBackground\">#101010"))
+    }
 }

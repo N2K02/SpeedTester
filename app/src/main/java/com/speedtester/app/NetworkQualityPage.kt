@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.style.TextOverflow
@@ -449,12 +450,12 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
                 }
             }
             if (failure != null && !running) item {
-                Surface(color = QualityRed.copy(alpha = .13f), shape = RoundedCornerShape(14.dp),
+                Surface(color = if (QualitySurface.luminance() > 0.5f) QualityRed.copy(alpha = .13f) else QualitySurfaceRaised, shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.ErrorOutline, null, tint = QualityRed, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(failure!!, color = QualityRed, style = MaterialTheme.typography.bodySmall)
+                        Text(failure!!, color = if (QualitySurface.luminance() > 0.5f) QualityRed else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -760,14 +761,15 @@ private fun QualityServiceCard(
                         testing -> QualityVioletLight
                         else -> QualityMuted
                     }
+                    val light = QualitySurface.luminance() > 0.5f
                     Surface(
-                        color = tint.copy(alpha = .12f), shape = RoundedCornerShape(13.dp),
+                        color = if (light) tint.copy(alpha = .12f) else QualitySurfaceRaised, shape = RoundedCornerShape(13.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Column(Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(icon, contentDescription = null, tint = tint,
+                            Icon(icon, contentDescription = null, tint = if (light) tint else QualityMuted,
                                 modifier = Modifier.size(22.dp))
                             Text(if (name == "WhatsApp") "Chat" else name,
                                 color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall,

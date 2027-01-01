@@ -58,8 +58,8 @@ internal object HomeMetricsFormatting {
         value.takeUnless { it.isBlank() || it == "—" || it.equals("Unavailable", true) } ?: "Unavailable"
 }
 
-private val downloadBlue: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF006874) else Color(0xFF43B8FF)
-private val uploadPurple: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF5B3BA6) else Color(0xFFAA82FF)
+private val downloadBlue: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF006874) else Color(0xFF8CBAC4)
+private val uploadPurple: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF5B3BA6) else Color(0xFFB3A0D1)
 
 @Composable
 private fun SpeedMetricTile(

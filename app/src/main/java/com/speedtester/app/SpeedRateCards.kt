@@ -30,18 +30,20 @@ internal object SpeedRatePresentation {
         else String.format(Locale.US, "%.1f", mbps)
 }
 
-private val downloadTint = Color(0xFF29DCEB)
-private val uploadTint = Color(0xFFAF82F7)
+private val downloadTint = Color(0xFF8CBAC4)
+private val uploadTint = Color(0xFFB3A0D1)
 
 @Composable
 private fun RateCard(
     label: String, value: Double?, icon: ImageVector, tint: Color, modifier: Modifier = Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val light = scheme.surface.luminance() > 0.5f
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.25f)),
-        colors = CardDefaults.cardColors(containerColor = tint.copy(alpha = 0.07f))
+        border = BorderStroke(1.dp, if (light) tint.copy(alpha = 0.25f) else scheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = if (light) tint.copy(alpha = 0.07f) else scheme.surfaceContainerHigh)
     ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
@@ -51,7 +53,7 @@ private fun RateCard(
                 Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(23.dp))
                 Spacer(Modifier.width(7.dp))
                 Text(label, style = MaterialTheme.typography.labelLarge,
-                    color = tint, fontWeight = FontWeight.SemiBold)
+                    color = if (light) tint else scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
             }
             Text(SpeedRatePresentation.format(value),
                 style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,

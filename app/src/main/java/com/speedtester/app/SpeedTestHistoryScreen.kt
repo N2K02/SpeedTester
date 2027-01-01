@@ -27,10 +27,10 @@ import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-private val downColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF006874) else Color(0xFF40B8FF)
-private val upColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF5B3BA6) else Color(0xFFAD6DFF)
-private val latencyColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF08633E) else Color(0xFF47DDB5)
-private val pingColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF805000) else Color(0xFFF5BF3E)
+private val downColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF006874) else Color(0xFF8CBAC4)
+private val upColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF5B3BA6) else Color(0xFFB3A0D1)
+private val latencyColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF08633E) else MaterialTheme.colorScheme.onSurfaceVariant
+private val pingColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF805000) else MaterialTheme.colorScheme.onSurfaceVariant
 
 internal enum class HistoryFilter { ALL, WIFI, MOBILE }
 internal enum class HistoryOrder { LATEST, OLDEST, FASTEST, LOWEST_PING }
@@ -82,7 +82,7 @@ private fun HMetric(label: String, value: String, hint: String, tint: Color, mod
 private fun SummaryMetrics(item: TestResult) {
     ResponsiveDetailRow(8.dp,
         { m -> HMetric("TCP PING", if (item.ping < 0) "—" else item.ping.toString() + " ms", "Idle", pingColor, m) },
-        { m -> HMetric("JITTER", speed(item.jitter) + " ms", "Idle", upColor, m) },
+        { m -> HMetric("JITTER", speed(item.jitter) + " ms", "Idle", if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) upColor else MaterialTheme.colorScheme.onSurfaceVariant, m) },
         { m -> HMetric("LOADED", if (item.loadedPing < 0) "—" else item.loadedPing.toString() + " ms", "During test", latencyColor, m) },
     )
 }

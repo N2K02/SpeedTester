@@ -5,8 +5,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-REVIEWED_UPDATER = "0.1.0-exp-c34ddeea1260"
-UPDATER_SHA256 = "54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94"
+REVIEWED_UPDATER = "0.1.0-exp-80a6fbed752f"
+UPDATER_SHA256 = "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc"
 
 def supported_updater_version(version):
     return version == REVIEWED_UPDATER or (
@@ -39,7 +39,7 @@ class PublicReleaseContract(unittest.TestCase):
     def test_exact_experimental_public_adapter_pin_only(self):
         for version in (REVIEWED_UPDATER, "0.1.34", "0.1.54"):
             self.assertTrue(supported_updater_version(version))
-        for version in ("0.1.0-exp-a75ac468a5bf", "0.1.0-exp-15094e780544", "0.1.0-exp-latest", "0.1.+", "0.1.33", "latest.release", "0.1.54-SNAPSHOT"):
+        for version in ("0.1.0-exp-c34ddeea1260", "0.1.0-exp-a75ac468a5bf", "0.1.0-exp-15094e780544", "0.1.0-exp-latest", "0.1.+", "0.1.33", "latest.release", "0.1.54-SNAPSHOT"):
             self.assertFalse(supported_updater_version(version))
 
     def test_stable_has_one_automatic_trigger(self):

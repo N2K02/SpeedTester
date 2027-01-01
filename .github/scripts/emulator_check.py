@@ -308,6 +308,12 @@ def pages():
     tap("Experimental updates")
     alive(PACKAGE)
     screenshot("11-updates")
+    shell("cmd uimode night yes")
+    time.sleep(3)
+    see("Experimental updates")
+    screenshot("11-updates-dark")
+    shell("cmd uimode night no")
+    time.sleep(3)
     back()
     see("Manage your speed tests")
     # Test actual grouped settings in dark large-font, and restore the original font.
@@ -326,6 +332,30 @@ def pages():
         shell(("settings delete system font_scale" if previous_scale == "null" else
             f"settings put system font_scale {previous_scale}") + "; cmd uimode night no")
         time.sleep(4)
+    # Inspect real server-map chrome in dark mode; Android's location request
+    # remains optional, so dismiss it on this disposable emulator.
+    shell("cmd uimode night yes")
+    time.sleep(3)
+    tap("Settings", last=True)
+    for _ in range(5):
+        if "Server map" in texts():
+            break
+        swipe()
+    tap("Server map")
+    for _ in range(4):
+        visible = texts()
+        denial = next((label for label in visible if label.lower().replace("’", "'") == "don't allow"), None)
+        if denial:
+            tap(denial)
+            break
+        if "Mauritius test servers" in visible:
+            break
+        time.sleep(1)
+    see("Mauritius test servers", 30)
+    screenshot("server-map-dark")
+    back()
+    shell("cmd uimode night no")
+    time.sleep(3)
     tap("Quality", last=True)
     time.sleep(3)
     # Run the real bounded ordinary TCP/HTTPS test (no opt-in real video probe).
