@@ -5,8 +5,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-REVIEWED_UPDATER = "0.1.0-exp-11a68d0c2f74"
-UPDATER_SHA256 = "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698"
+REVIEWED_UPDATER = "0.1.0-exp-5c8914a486bb"
+UPDATER_SHA256 = "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f"
 
 def supported_updater_version(version):
     return version == REVIEWED_UPDATER or (
@@ -32,6 +32,8 @@ class PublicReleaseContract(unittest.TestCase):
             self.assertIn(UPDATER_SHA256, build)
             self.assertIn("dependsOn(verifyExperimentalUpdaterArtifact)", build)
             self.assertIn("dependsOn(verifyNetworkCoreArtifact)", build)
+            self.assertIn('libn2k02_updater_metadata.so") == null', build)
+            self.assertIn('selected.none { it.group == "dev.rikka.shizuku" }', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))

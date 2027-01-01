@@ -50,9 +50,9 @@ def starts():
         adb("install", "-r", probe)
         result = shell("am instrument -w -r com.speedtester.updaterprobe/.UpdaterProbe", timeout=120)
         Path(OUT, "updater-native-probe.txt").write_text(result)
-        if "NATIVE_UPDATER_ASSERTIONS_PASSED" not in result or "INSTRUMENTATION_CODE: -1" not in result:
-            raise CheckFailed("actual separate signed updater native probe failed")
-        ok("actual signed target native updater object/array/malformed/offset probe")
+        if "MANUAL_UPDATER_ASSERTIONS_PASSED" not in result or "INSTRUMENTATION_CODE: -1" not in result:
+            raise CheckFailed("actual separate signed manual updater probe failed")
+        ok("actual signed target excludes obsolete updater JNI")
         shell(f"am force-stop {PACKAGE}")
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(4)
@@ -324,19 +324,10 @@ def pages():
     back()
     tap("About & updates")
     see("Experimental updates", 20)
-    # A manual experimental metadata check uses the new native array scanner;
-    # the disposable test restores its original default, never installs an update.
+    # Exercise the manual-only updater UI without requiring the removed Rust metadata log.
     tap("Experimental updates")
-    try:
-        wait_for("shared Rust updater array scanner active in the signed app", lambda:
-            "Rust metadata array scan active" in adb("logcat", "-d", "-s", "N2K02Updater:I", "*:S"), 45)
-    except CheckFailed:
-        external=explicit_github_outage(texts())
-        proof=Path(OUT,"updater-native-probe.txt")
-        if not external or not proof.is_file() or "NATIVE_UPDATER_ASSERTIONS_PASSED" not in proof.read_text():
-            raise
-        screenshot("updater-external-unavailable")
-        print("GitHub runner external unavailable (actual signed parser independently verified):",external)
+    see("Experimental updates", 20)
+    alive(PACKAGE)
     tap("Experimental updates")
     alive(PACKAGE)
     screenshot("11-updates")

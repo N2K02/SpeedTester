@@ -44,9 +44,12 @@ jobs:
             echo "Probe must not contain target updater native library"; exit 1
           fi
           "$BT/aapt2" dump xmltree "$RUNNER_TEMP/app.apk" --file AndroidManifest.xml > "$RUNNER_TEMP/host-manifest.txt"
-          test "$(grep -cF 'rikka.shizuku.ShizukuProvider' "$RUNNER_TEMP/host-manifest.txt")" = 1
-          grep -F 'android.permission.INTERACT_ACROSS_USERS_FULL' "$RUNNER_TEMP/host-manifest.txt"
-          grep -F 'com.speedtester.app.shizuku' "$RUNNER_TEMP/host-manifest.txt"
+          if grep -F 'rikka.shizuku.ShizukuProvider' "$RUNNER_TEMP/host-manifest.txt"; then
+            echo 'Obsolete updater provider present' >&2; exit 1
+          fi
+          if unzip -l "$RUNNER_TEMP/app.apk" | grep -F 'libn2k02_updater_metadata.so'; then
+            echo 'Obsolete updater native library present' >&2; exit 1
+          fi
       - name: Start the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
