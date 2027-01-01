@@ -292,8 +292,9 @@ fn quality_summary(samples: &[i64]) -> Option<[f64; 4]> {
         previous = ms;
     }
     if successes == 0 { return Some([f64::NAN, f64::NAN, 0.0, f64::NAN]); }
-    valid[..successes].sort_unstable();
-    let median = valid[successes/2] as f64;
+    // Only the upper median is needed, not a sorted copy of all probes.
+    let (_,middle,_)=valid[..successes].select_nth_unstable(successes/2);
+    let median = *middle as f64;
     let jitter = if pairs == 0 { f64::NAN } else { variation / pairs as f64 };
     let raw = 100.0 - median * 0.35 - (if jitter.is_nan() {0.0} else {jitter}) * 0.7
         - ((samples.len()-successes) * 12) as f64;
@@ -361,6 +362,21 @@ mod quality_tests {
         assert!(quality_summary(&[i64::MAX]).is_none());
         assert!(quality_summary(&[1;MAX_QUALITY+1]).is_none());
     }
+    #[test] fn selected_median_matches_sorted_reference(){
+        let mut seed=17u64;
+        for n in 0..=MAX_QUALITY {
+            let values:Vec<i64>=(0..n).map(|_|{
+                seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                if seed%5==0{-1}else{((seed>>32)%1000) as i64}
+            }).collect();
+            let mut sorted:Vec<_>=values.iter().copied().filter(|&x|x>=0).collect();
+            sorted.sort_unstable();
+            let actual=quality_summary(&values).unwrap();
+            if sorted.is_empty(){assert!(actual[0].is_nan());}
+            else{assert_eq!(actual[0],sorted[sorted.len()/2] as f64);}
+            assert_eq!(actual[2],sorted.len() as f64);
+        }
+    }
     #[test] fn upper_median_and_clip() {
         assert_eq!(quality_summary(&[1,1]).unwrap()[3],100.0);
         let v=quality_summary(&[1,2,3,99]).unwrap();assert_eq!(v[0],3.0);assert_eq!(v[1],98.0/3.0);
@@ -412,16 +428,24 @@ fn wifi_survey(band:i32,points:&[i32],out:&mut [f64])->Option<usize>{
     if points.chunks_exact(3).any(|p| !(0..=100_000).contains(&p[0]) || !( -1000..=1000).contains(&p[1])) {return None;}
     out.fill(0.0);
     let mut seen_band=false;
+    let mut centers=[0;MAX_WIFI_CANDIDATES];
+    for (i,&ch) in channels.iter().enumerate(){centers[i]=wifi_center(ch,band);}
     for p in points.chunks_exact(3) {
         let freq=p[0];
         if wifi_band(freq)!=band {continue;}
         seen_band=true;
         if wifi_channel(freq)<=0 {continue;}
-        let half=(20.0+p[2].clamp(20,320) as f64)/2.0;
+        let overlap_width=20+p[2].clamp(20,320);
+        let half=overlap_width as f64/2.0;
         let strength=(p[1]+100).clamp(5,75) as f64/75.0;
         let weight=strength*strength;
-        for (i,&channel) in channels.iter().enumerate() {
-            let sep=(wifi_center(channel,band)-freq).abs() as f64;
+        // Candidate centers are ascending. Skip disjoint channels using
+        // exact integer bounds; stop when every later channel is disjoint.
+        for (i,&center) in centers[..channels.len()].iter().enumerate() {
+            let delta=2*(center-freq);
+            if delta<=-overlap_width {continue;}
+            if delta>=overlap_width {break;}
+            let sep=(center-freq).abs() as f64;
             let proximity=(1.0-sep/half).clamp(0.0,1.0);
             if proximity>0.0 {out[1+2*i]+=weight*proximity;out[2+2*i]+=1.0;}
         }
@@ -458,6 +482,34 @@ mod wifi_tests{
         let mut out=[0.0;31];wifi_survey(2,&[5180,-20,20],&mut out).unwrap();assert_eq!(out[0],-1.0);
         wifi_survey(2,&[5925,-20,20],&mut out).unwrap();assert_eq!(out[0],0.0);
         assert!(out[1..].iter().all(|&v| v==0.0));
+    }
+    #[test]fn overlap_pruning_matches_unpruned_reference(){
+        let mut seed=9u64;
+        let mut points=Vec::new();
+        for i in 0..MAX_WIFI_POINTS {
+            seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let freq=match i%3{0=>2400+(seed%101) as i32,1=>4900+(seed%1025) as i32,_=>5925+(seed%1201) as i32};
+            points.extend([freq,-100+((seed>>32)%101) as i32,[20,40,80,160,320][i%5]]);
+        }
+        for band in 0..=2 {
+            let channels=wifi_candidates(band).unwrap();
+            let mut expected=[0.0;31];let mut actual=[0.0;31];
+            for (i,&channel) in channels.iter().enumerate(){
+                for p in points.chunks_exact(3){
+                    if wifi_band(p[0])!=band||wifi_channel(p[0])<=0{continue;}
+                    let half=(20.0+p[2].clamp(20,320) as f64)/2.0;
+                    let strength=(p[1]+100).clamp(5,75) as f64/75.0;
+                    let sep=(wifi_center(channel,band)-p[0]).abs() as f64;
+                    let proximity=(1.0-sep/half).clamp(0.0,1.0);
+                    if proximity>0.0 {expected[1+2*i]+=strength*strength*proximity;expected[2+2*i]+=1.0;}
+                }
+            }
+            let mut best=0;
+            for i in 1..channels.len(){if expected[1+2*i]<expected[1+2*best]{best=i;}}
+            expected[0]=best as f64;
+            assert_eq!(wifi_survey(band,&points,&mut actual),Some(1+2*channels.len()));
+            assert_eq!(actual,expected);
+        }
     }
     #[test]fn bounds_invalid_band_and_malformed_inputs_are_rejected(){
         let mut out=[0.0;31];

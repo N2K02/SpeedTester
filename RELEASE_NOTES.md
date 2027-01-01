@@ -1,9 +1,9 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-69-run-479 -->
+<!-- Compared with: experimental-pr-69-run-481 -->
 
-- Changed: Wi-Fi scan lists use the Rust engine to filter access points by band and sort by signal strength, preserving the original order for equal signals.
+- Improved: Rust latency summaries select the upper median without sorting every sample; Wi-Fi surveys skip nonoverlapping channels while preserving exact congestion scores.
 
 ## Stable
 <!-- Compared with: v11.0 -->
