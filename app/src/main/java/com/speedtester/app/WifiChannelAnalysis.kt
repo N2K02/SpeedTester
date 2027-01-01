@@ -98,5 +98,8 @@ internal object WifiChannelAnalysis {
     fun ratings(band: WifiBand, points: List<WifiAccessPoint>): List<WifiChannelRating> = analyze(band,points).ratings
     fun recommended(band: WifiBand, points: List<WifiAccessPoint>): WifiChannelRating? = analyze(band,points).best
     fun forBand(band: WifiBand, points: List<WifiAccessPoint>): List<WifiAccessPoint> =
+        NativeThroughput.wifiOrder(band,points) ?: forBandManaged(band,points)
+
+    internal fun forBandManaged(band:WifiBand,points:List<WifiAccessPoint>):List<WifiAccessPoint> =
         points.filter { it.band == band && it.channel > 0 }.sortedByDescending { it.rssiDbm }
 }

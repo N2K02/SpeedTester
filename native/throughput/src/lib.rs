@@ -743,3 +743,54 @@ mod choice_tests{
         assert_eq!(estimate_data(&[f64::INFINITY,0.],true),None);
     }
 }
+
+
+// Filter and order access points with the same stable RSSI tie break as
+// Kotlin. Only frequency, signal and source indices enter this kernel.
+fn wifi_order(band:i32,points:&[i32],out:&mut [i32])->Option<usize>{
+    wifi_candidates(band)?;
+    if points.len()%2!=0 || points.len()/2>MAX_WIFI_POINTS || out.len()<points.len()/2{return None;}
+    let mut count=0;
+    for (i,p) in points.chunks_exact(2).enumerate(){
+        if wifi_band(p[0])==band && wifi_channel(p[0])>0{
+            out[count]=i as i32;count+=1;
+        }
+    }
+    // Explicit original-index tie break gives stable ordering without heap allocation.
+    out[..count].sort_unstable_by(|a,b|{
+        points[*b as usize*2+1].cmp(&points[*a as usize*2+1]).then_with(||a.cmp(b))
+    });
+    Some(count)
+}
+
+/// SAFETY: JNI supplies disjoint initialized bounded input and writable output.
+#[no_mangle]
+pub unsafe extern "C" fn speedtester_wifi_order(band:i32,input:*const i32,len:usize,out:*mut i32,m:usize)->i32{
+    if input.is_null()||out.is_null()||!input.is_aligned()||!out.is_aligned()||
+        len>MAX_WIFI_POINTS*2||len%2!=0||m!=len/2{return -1;}
+    wifi_order(band,unsafe{core::slice::from_raw_parts(input,len)},
+        unsafe{core::slice::from_raw_parts_mut(out,m)}).map_or(-1,|n|n as i32)
+}
+#[cfg(test)]
+mod wifi_order_tests{
+    use super::*;
+    #[test]fn stable_signal_order_and_band_filter(){
+        let p=[2412,-60,5180,-10,2437,-30,2462,-30,2400,-1,2484,i32::MIN,2500,i32::MAX];
+        let mut out=[0;7];
+        assert_eq!(wifi_order(0,&p,&mut out),Some(4));
+        assert_eq!(&out[..4],&[2,3,0,5]);
+        assert_eq!(wifi_order(1,&p,&mut out),Some(1));
+        assert_eq!(out[0],1);
+        assert_eq!(wifi_order(2,&p,&mut out),Some(0));
+    }
+    #[test]fn bounds_and_full_capacity(){
+        let p=[2412,-50].repeat(MAX_WIFI_POINTS);
+        let mut out=[0;MAX_WIFI_POINTS];
+        assert_eq!(wifi_order(0,&p,&mut out),Some(MAX_WIFI_POINTS));
+        assert!(out.iter().enumerate().all(|(i,&v)|i==v as usize));
+        assert_eq!(wifi_order(0,&p,&mut out[..1023]),None);
+        assert_eq!(wifi_order(3,&[],&mut out),None);
+        assert_eq!(wifi_order(0,&[2412],&mut out),None);
+        assert_eq!(wifi_order(0,&[0;2050],&mut out),None);
+    }
+}

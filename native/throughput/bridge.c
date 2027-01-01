@@ -169,3 +169,28 @@ JNIEXPORT jint JNICALL Java_com_speedtester_app_NativeThroughput_estimateDataNat
     if((*env)->ExceptionCheck(env))return -1;
     return speedtester_estimate_data(rows,(size_t)n,short_test==JNI_TRUE);
 }
+
+
+extern int32_t speedtester_wifi_order(int32_t,const int32_t*,size_t,int32_t*,size_t);
+JNIEXPORT jintArray JNICALL Java_com_speedtester_app_NativeThroughput_wifiOrderNative(
+    JNIEnv *env,jobject receiver,jint band,jintArray values){
+    (void)receiver;
+    if(!values)return NULL;
+    jsize len=(*env)->GetArrayLength(env,values);
+    if(len<0||len>2048||len%2!=0)return NULL;
+    jint raw[2048];int32_t input[2048],ordered[1024];
+    if(len){
+        (*env)->GetIntArrayRegion(env,values,0,len,raw);
+        if((*env)->ExceptionCheck(env))return NULL;
+    }
+    for(jsize i=0;i<len;i++)input[i]=(int32_t)raw[i];
+    jint count=speedtester_wifi_order(band,input,(size_t)len,ordered,(size_t)len/2);
+    if(count<0||count>len/2)return NULL;
+    jintArray result=(*env)->NewIntArray(env,count);
+    if(result&&count){
+        for(jsize i=0;i<count;i++)raw[i]=(jint)ordered[i];
+        (*env)->SetIntArrayRegion(env,result,0,count,raw);
+        if((*env)->ExceptionCheck(env))return NULL;
+    }
+    return result;
+}

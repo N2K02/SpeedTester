@@ -119,6 +119,33 @@ internal object NativeThroughput {
         }
     }
 
+    private external fun wifiOrderNative(band:Int,numericPoints:IntArray):IntArray?
+
+    internal fun wifiOrder(band:WifiBand,points:List<WifiAccessPoint>):List<WifiAccessPoint>? {
+        if(!available||points.size>1024)return null
+        val rows=IntArray(points.size*2)
+        points.forEachIndexed{i,p->rows[i*2]=p.frequencyMhz;rows[i*2+1]=p.rssiDbm}
+        val result=try{wifiOrderNative(band.ordinal,rows)}
+            catch(_:LinkageError){null} catch(_:SecurityException){null}?:return null
+        return decodeWifiOrder(band,points,result)
+    }
+
+    internal fun decodeWifiOrder(band:WifiBand,points:List<WifiAccessPoint>,result:IntArray):List<WifiAccessPoint>? {
+        if(result.size>points.size)return null
+        val seen=BooleanArray(points.size)
+        var previous=-1
+        for(i in result){
+            if(i !in points.indices||seen[i])return null
+            val point=points[i]
+            if(point.band!=band||point.channel<=0)return null
+            if(previous>=0&&(points[previous].rssiDbm<point.rssiDbm||
+                points[previous].rssiDbm==point.rssiDbm&&previous>=i))return null
+            seen[i]=true;previous=i
+        }
+        if(points.indices.any{!seen[it]&&points[it].band==band&&points[it].channel>0})return null
+        return result.map{points[it]}
+    }
+
     private external fun wifiSurveyNative(band: Int, numericPoints: IntArray): DoubleArray?
 
     internal fun wifiSurvey(band: WifiBand, points: List<WifiAccessPoint>): WifiChannelAnalysis.Survey? {

@@ -1,9 +1,9 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-69-run-478 -->
+<!-- Compared with: experimental-pr-69-run-479 -->
 
-- Changed: Automatic server choice and estimated mobile data usage use bounded Rust processing, with the same historical selection and rounding rules.
+- Changed: Wi-Fi scan lists use the Rust engine to filter access points by band and sort by signal strength, preserving the original order for equal signals.
 
 ## Stable
 <!-- Compared with: v11.0 -->
