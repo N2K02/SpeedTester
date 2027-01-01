@@ -47,7 +47,17 @@ def starts():
     if sdk() >= 37 and "ACCESS_LOCAL_NETWORK" not in shell(f"dumpsys package {PACKAGE}"):
         raise CheckFailed("local network permission is not requested by the app")
     where(START)
+    see("Test Server")
+    visible = texts()
+    if not all(label in visible for label in ("Download", "Upload")):
+        # On shorter configurations, the larger readable rate tiles may be just
+        # below the gauge. Reach them using the app's actual scroll container.
+        shell("input swipe 540 1200 540 780 250")
+        time.sleep(1)
+    see("Download")
+    see("Upload")
     screenshot("2-home")
+    swipe(False)
     baseline(PACKAGE, PACKAGE + "/.MainActivity", OUT)
     where(START)
     comparison = Path(OUT, "apk-comparison.json")

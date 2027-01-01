@@ -11,6 +11,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,7 +39,7 @@ private fun RateCard(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.25f)),
         colors = CardDefaults.cardColors(containerColor = tint.copy(alpha = 0.07f))
     ) {
@@ -51,23 +53,29 @@ private fun RateCard(
                 Text(label, style = MaterialTheme.typography.labelLarge,
                     color = tint, fontWeight = FontWeight.SemiBold)
             }
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(SpeedRatePresentation.format(value),
-                    style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-                Spacer(Modifier.width(5.dp))
-                Text("Mbps", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp))
-            }
+            Text(SpeedRatePresentation.format(value),
+                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface)
+            Text("Mbps", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
 internal fun SpeedRateCards(download: Double?, upload: Double?, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        RateCard("Download", download, Icons.Default.ArrowDownward, downloadTint, Modifier.weight(1f))
-        RateCard("Upload", upload, Icons.Default.ArrowUpward, uploadTint, Modifier.weight(1f))
+    val light = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val downColor = if (light) Color(0xFF006874) else downloadTint
+    val upColor = if (light) Color(0xFF5B3BA6) else uploadTint
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        if (useSingleDashboardColumn(maxWidth.value, LocalDensity.current.fontScale)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RateCard("Download", download, Icons.Default.ArrowDownward, downColor, Modifier.fillMaxWidth())
+                RateCard("Upload", upload, Icons.Default.ArrowUpward, upColor, Modifier.fillMaxWidth())
+            }
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            RateCard("Download", download, Icons.Default.ArrowDownward, downColor, Modifier.weight(1f))
+            RateCard("Upload", upload, Icons.Default.ArrowUpward, upColor, Modifier.weight(1f))
+        }
     }
 }

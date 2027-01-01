@@ -22,6 +22,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -52,7 +53,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.*
-import dev.n2k02.theme.N2K02Theme
+import dev.n2k02.theme.*
 import dev.n2k02.networkcore.MeasurementLease
 import androidx.compose.foundation.clickable
 import dev.n2k02.updater.hasPendingUpdate
@@ -128,7 +129,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -486,7 +487,7 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
     BackHandler(enabled = activeTab == 9) { activeTab = 3 }
     BackHandler(enabled = activeTab == 3 && showUpdateDetails) { showUpdateDetails = false }
     BackHandler(enabled = activeTab == 1 || activeTab == 2) { activeTab = 3 }
-    N2K02Theme {
+    N2K02Theme { N2K02DashboardTheme {
         arneEndpoint?.let { endpoint ->
             ArneLinkTestDialog(context, endpoint, lifecycleOwner.lifecycle,
                 onDismiss = { arneEndpoint = null }, onLog = { message -> logDiagnostic(message) })
@@ -640,33 +641,28 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                 ) {
                     item {
                         Card(onClick = { activeTab = 6 },
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                            shape = RoundedCornerShape(24.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                             Column(Modifier.fillMaxWidth().padding(15.dp),
                                 verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Bolt, null, tint = MaterialTheme.colorScheme.primary)
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Test Server", style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(selectedServerLive?.let { it.sponsor.ifBlank { "Ookla" } + " · " + it.city }
-                                            ?: "Finding Mauritius server…",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold, maxLines = 2)
-                                        Text("Mauritius · #" + (selectedServerLive?.serverId ?: "—"),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Text("Change ›", style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary)
-                                }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                N2K02DashboardSectionHeader(
+                                    title = "Test Server",
+                                    icon = Icons.Default.Bolt,
+                                    subtitle = selectedServerLive?.let { it.sponsor.ifBlank { "Ookla" } + " · " + it.city }
+                                        ?: "Finding Mauritius server…",
+                                    status = "Change ›", statusTone = N2K02DashboardTone.INFO, compact = true,
+                                )
+                                Text("Mauritius · #" + (selectedServerLive?.serverId ?: "—") + " · HTTPS",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(selectedServerLive?.distanceKm?.let { "%.1f km".format(java.util.Locale.US, it) }
                                         ?: "Distance —", style = MaterialTheme.typography.bodySmall)
-                                    Text(selectedServerLive?.latencyMs?.let { it.toString() + " ms TCP" }
+                                    Text(selectedServerLive?.latencyMs?.let { "$it ms TCP" }
                                         ?: "Ping —", style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary)
-                                    Text("HTTPS", style = MaterialTheme.typography.bodySmall)
                                 }
                                 HorizontalDivider()
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -694,14 +690,31 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                         }
                     }
                     item {
-                        Card(colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                            Column(Modifier.fillMaxWidth().padding(14.dp),
+                        N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelMedium)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                N2K02DashboardStatusChip(
+                                    status,
+                                    when (dashboardStatus(status, testing, error != null)) {
+                                        SpeedDashboardStatus.GOOD -> N2K02DashboardTone.GOOD
+                                        SpeedDashboardStatus.INFO -> N2K02DashboardTone.INFO
+                                        SpeedDashboardStatus.WARN -> N2K02DashboardTone.WARN
+                                        SpeedDashboardStatus.ERROR -> N2K02DashboardTone.ERROR
+                                        SpeedDashboardStatus.NEUTRAL -> N2K02DashboardTone.NEUTRAL
+                                    },
+                                )
                                 val lastFinished = history.firstOrNull()
+                                SpeedRateCards(
+                                    download = SpeedRatePresentation.shown(
+                                        testing, downloadPhaseMbps, liveDownloadMbps,
+                                        lastFinished?.download
+                                    ),
+                                    upload = SpeedRatePresentation.shown(
+                                        testing, uploadPhaseMbps, liveUploadMbps,
+                                        lastFinished?.upload
+                                    )
+                                )
                                 val gauge = SpeedometerDisplay.select(
                                     testing = testing,
                                     liveIsUpload = gaugeUpload,
@@ -720,39 +733,15 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                SpeedRateCards(
-                                    download = SpeedRatePresentation.shown(
-                                        testing, downloadPhaseMbps, liveDownloadMbps,
-                                        lastFinished?.download
-                                    ),
-                                    upload = SpeedRatePresentation.shown(
-                                        testing, uploadPhaseMbps, liveUploadMbps,
-                                        lastFinished?.upload
-                                    )
-                                )
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text("TCP ping", style = MaterialTheme.typography.labelSmall)
-                                        val shownPing = if (testing && livePing >= 0) livePing
-                                            else if (ping >= 0) ping else history.firstOrNull()?.ping ?: -1
-                                        Text(if (shownPing >= 0) shownPing.toString() + " ms" else "—",
-                                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    }
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text("Jitter", style = MaterialTheme.typography.labelSmall)
-                                        Text("%.1f ms".format(java.util.Locale.US,
-                                            if (testing) liveJitter else history.firstOrNull()?.jitter ?: jitter),
-                                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    }
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text("Failed probes", style = MaterialTheme.typography.labelSmall)
-                                        Text(if (probeCount > 0) failedProbes.toString() + "/" + probeCount
-                                            else history.firstOrNull()?.let {
-                                                it.failedProbes.toString() + "/" + it.probeCount
-                                            } ?: "—", style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold)
-                                    }
-                                }
+                                val shownPing = if (testing && livePing >= 0) livePing
+                                    else if (ping >= 0) ping else history.firstOrNull()?.ping ?: -1
+                                N2K02DashboardMetricGrid(listOf(
+                                    N2K02DashboardMetricItem("TCP ping", if (shownPing >= 0) "$shownPing ms" else "—"),
+                                    N2K02DashboardMetricItem("Jitter", "%.1f ms".format(java.util.Locale.US,
+                                        if (testing) liveJitter else history.firstOrNull()?.jitter ?: jitter)),
+                                    N2K02DashboardMetricItem("Failed probes", if (probeCount > 0) "$failedProbes/$probeCount"
+                                        else history.firstOrNull()?.let { "${it.failedProbes}/${it.probeCount}" } ?: "—"),
+                                ), preferredColumns = 3, compact = true)
                                 if (testing) { Spacer(Modifier.height(8.dp)); LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) }
                                 error?.let { Spacer(Modifier.height(8.dp)); Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                             }
@@ -1063,7 +1052,7 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
 
             }
         }
-    }
+    } }
 }
 
 

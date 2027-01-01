@@ -71,7 +71,9 @@ dependencies {
 }
 
 dependencies {
-    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:theme:0.1.0-exp-05d6fd1ad0ba") {
+        version { strictly("0.1.0-exp-05d6fd1ad0ba") }
+    }
         implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
 }
 
@@ -122,8 +124,8 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
                 .mapNotNull { it.moduleVersion }
             val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
                 .associate { it.name to it.version }
-            check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf")) {
-                "$name resolved shared packages $shared; expected published theme 0.1.21 and updater 0.1.0-exp-a75ac468a5bf."
+            check(shared == mapOf("theme" to "0.1.0-exp-05d6fd1ad0ba", "updater" to "0.1.0-exp-a75ac468a5bf")) {
+                "$name resolved shared packages $shared; expected published theme 0.1.0-exp-05d6fd1ad0ba and updater 0.1.0-exp-a75ac468a5bf."
             }
             val versions = selected.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
@@ -262,4 +264,28 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyExperimentalUpdaterArtifact)
+}
+
+
+// Independently verified publication and signed consumer (Theme PR #26, run 53108642435).
+// Only the theme module is forced; the existing exact updater/NetworkCore/Material3 guards remain.
+val dashboardThemeVersion = "0.1.0-exp-05d6fd1ad0ba"
+val dashboardThemeSha256 = "f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"
+configurations.configureEach {
+    resolutionStrategy.force("dev.n2k02:theme:$dashboardThemeVersion")
+}
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    doLast {
+        val artifact = configurations.detachedConfiguration(
+            dependencies.create("dev.n2k02:theme:$dashboardThemeVersion@aar")
+        ).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(digest == dashboardThemeSha256) { "Shared dashboard Theme AAR checksum mismatch" }
+        println("Verified immutable dashboard Theme AAR $dashboardThemeVersion")
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyDashboardThemeArtifact)
 }
