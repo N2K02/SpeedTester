@@ -67,6 +67,12 @@ dependencies {
 }
 
 dependencies {
+    // The updater's official provider is an implementation/runtime edge.
+    // The explicit host-only protected manifest provider also needs its
+    // exact class on the compile classpath for Android lint.
+    implementation("dev.rikka.shizuku:provider:13.1.5") {
+        version { strictly("13.1.5") }
+    }
     implementation("dev.n2k02:theme:0.1.0-exp-bbf520932885") {
         version { strictly("0.1.0-exp-bbf520932885") }
     }
@@ -120,6 +126,8 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
         for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
             val selected = configurations.getByName(name).incoming.resolutionResult.allComponents
                 .mapNotNull { it.moduleVersion }
+            val shizukuProviders = selected.filter { it.group == "dev.rikka.shizuku" && it.name == "provider" }.map { it.version }.toSet()
+            check(shizukuProviders == setOf("13.1.5")) { "$name resolved unexpected Shizuku provider $shizukuProviders" }
             val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
                 .associate { it.name to it.version }
             check(shared == mapOf("theme" to "0.1.0-exp-bbf520932885", "updater" to "0.1.0-exp-f5b2db900457")) {

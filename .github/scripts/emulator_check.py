@@ -408,10 +408,10 @@ def pages():
 
 def platform_rgb(role, mode):
     value = shell(f"cmd overlay lookup android android:color/system_{role}_{mode}")
-    matches = re.findall(r"(?:#|0x)([0-9a-fA-F]{8}|[0-9a-fA-F]{6})(?![0-9a-fA-F])", value)
-    if not matches:
+    match = re.fullmatch(r"(?:@[0-9]{1,10} -> )?(?:#|0x)([0-9a-fA-F]{6}|[0-9a-fA-F]{8})", value.strip())
+    if not match:
         raise CheckFailed(f"Android system role unavailable: {role}/{mode}: {value}")
-    rgb = matches[-1]
+    rgb = match.group(1)
     if len(rgb) == 8 and rgb[:2].lower() != "ff":
         raise CheckFailed(f"Non-opaque Android role {role}: {value}")
     return tuple(bytes.fromhex(rgb[-6:]))
@@ -428,6 +428,9 @@ def system_palettes():
         payload = json.dumps({"android.theme.customization.system_palette": seed,
                               "android.theme.customization.theme_style": "TONAL_SPOT"})
         shell("settings put secure theme_customization_overlay_packages " + shlex.quote(payload))
+        # The AOSP overlay applies asynchronously; don't photograph a stale
+        # previous seed while the settings write has just returned.
+        time.sleep(5)
         def actual():
             primary = platform_rgb("primary", mode)
             selected = platform_rgb("secondary_container", mode)
