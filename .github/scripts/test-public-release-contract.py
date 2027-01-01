@@ -89,5 +89,28 @@ class PublicReleaseContract(unittest.TestCase):
             self.assertIn('--latest=false', t)
             self.assertRegex(t, r'(make_latest: true|--latest[)\s])')
 
+class CuratedNotesContract(unittest.TestCase):
+    def test_both_channels_are_curated_and_select_distinct_deltas(self):
+        from release_notes import parse_notes, render
+        text=(ROOT / "RELEASE_NOTES.md").read_text()
+        notes=parse_notes(text)
+        self.assertNotEqual(notes["Experimental"][1],notes["Stable"][1])
+        for channel in ("Experimental","Stable"):
+            base,bullets=notes[channel]
+            self.assertEqual(render(text,channel,base).splitlines(),bullets)
+            with self.assertRaises(ValueError):
+                render(text,channel,"none" if base!="none" else "v0.0")
+        pipeline=(ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn('release_notes.py "$channel" "$prev"',pipeline)
+        self.assertNotIn("git log --no-merges --pretty=",pipeline)
+        self.assertIn("### What's new",pipeline)
+
+    def test_invalid_unbounded_or_commit_dump_rejected(self):
+        from release_notes import parse_notes
+        valid=(ROOT / "RELEASE_NOTES.md").read_text()
+        for corrupted in (valid+"\n- raw commit text", valid.replace("## Stable","## Experimental"),
+                          valid+"\n- Changed: 0123456789abcdef", valid+"\n- Added: "+"x"*200):
+            with self.assertRaises(ValueError): parse_notes(corrupted)
+
 if __name__ == '__main__':
     unittest.main()

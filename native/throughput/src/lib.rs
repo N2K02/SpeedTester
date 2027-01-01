@@ -575,8 +575,8 @@ fn latency_metrics(samples: &[i64]) -> Option<[f64;4]> {
 pub unsafe extern "C" fn speedtester_latency_metrics(input:*const i64,len:usize,out:*mut f64)->bool {
     if input.is_null() || out.is_null() || len>256{return false;}
     // SAFETY: checked JNI owns bounded input and four writable output doubles.
-    let Some(metrics)=latency_metrics(unsafe{std::slice::from_raw_parts(input,len)}) else{return false;};
-    unsafe{std::ptr::copy_nonoverlapping(metrics.as_ptr(),out,4)};true
+    let Some(metrics)=latency_metrics(unsafe{core::slice::from_raw_parts(input,len)}) else{return false;};
+    unsafe{core::ptr::copy_nonoverlapping(metrics.as_ptr(),out,4)};true
 }
 // Stateless ownership of a bounded rolling gauge buffer. Caller owns storage and
 // can recover the exact same samples for the Kotlin fallback. No native handles.
@@ -615,7 +615,7 @@ fn gauge_update(state:&mut [i64],now:i64,total:i64,window:i64)->Option<f32>{
 pub unsafe extern "C" fn speedtester_gauge_update(state:*mut i64,len:usize,now:i64,total:i64,window:i64)->f32{
     if state.is_null()||len!=129{return f32::NAN;}
     // SAFETY: JNI copies the bounded numeric array into exclusive local storage.
-    gauge_update(unsafe{std::slice::from_raw_parts_mut(state,len)},now,total,window).unwrap_or(f32::NAN)
+    gauge_update(unsafe{core::slice::from_raw_parts_mut(state,len)},now,total,window).unwrap_or(f32::NAN)
 }
 // HTTP request-size policy only; actual requests, cancellation, response validation,
 // atomic per-phase ceiling and network permissions remain managed.
