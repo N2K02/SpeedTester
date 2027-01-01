@@ -42,3 +42,35 @@ Java_com_speedtester_app_NativeThroughput_adaptivePlanNative(JNIEnv *env, jobjec
     return (jint)speedtester_adaptive_plan(target, elapsed, previous, has_previous == JNI_TRUE,
         latest, upload == JNI_TRUE, active, launched, max_launches, plateau);
 }
+
+extern bool speedtester_quality_summary(const int64_t*,size_t,double*);
+JNIEXPORT jdoubleArray JNICALL Java_com_speedtester_app_NativeThroughput_qualityNative(JNIEnv *env,jobject receiver,jlongArray values) {
+    (void)receiver;
+    if (!values) return NULL;
+    jsize len=(*env)->GetArrayLength(env,values);
+    if (len<0 || len>256) return NULL;
+    jlong copied[256]; int64_t input[256]; double result[4];
+    if (len>0) {
+        (*env)->GetLongArrayRegion(env,values,0,len,copied);
+        if ((*env)->ExceptionCheck(env)) return NULL;
+    }
+    for (jsize i=0;i<len;i++) input[i]=(int64_t)copied[i];
+    if (!speedtester_quality_summary(input,(size_t)len,result)) return NULL;
+    jdoubleArray out=(*env)->NewDoubleArray(env,4);
+    if(out) (*env)->SetDoubleArrayRegion(env,out,0,4,result);
+    return out;
+}
+extern int32_t speedtester_overall_quality(int32_t,const int64_t*,size_t);
+JNIEXPORT jint JNICALL Java_com_speedtester_app_NativeThroughput_overallQualityNative(JNIEnv *env,jobject receiver,jint grade,jlongArray values) {
+    (void)receiver;
+    if (!values) return -1;
+    jsize len=(*env)->GetArrayLength(env,values);
+    if (len<0 || len>768 || len%3!=0) return -1;
+    jlong copied[768]; int64_t input[768];
+    if (len>0) {
+        (*env)->GetLongArrayRegion(env,values,0,len,copied);
+        if ((*env)->ExceptionCheck(env)) return -1;
+    }
+    for (jsize i=0;i<len;i++) input[i]=(int64_t)copied[i];
+    return speedtester_overall_quality(grade,input,(size_t)len);
+}

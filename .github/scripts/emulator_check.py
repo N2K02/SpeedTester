@@ -273,6 +273,17 @@ def pages():
     see("Manage your speed tests")
     tap("Quality", last=True)
     time.sleep(3)
+    # Run the real bounded ordinary TCP/HTTPS test (no opt-in real video probe).
+    # The complete test logs backend selection even when individual sites fail.
+    pid = alive(PACKAGE).strip()
+    adb("logcat", "-c")
+    tap("Run network test")
+    def quality_native():
+        lines = adb("logcat", "--pid=" + pid, "-d", "-s", "SpeedTester-QUALITY:D", "*:S")
+        return "TCP summary engine: rust" in lines and "HTTPS score engine: rust" in lines
+    wait_for("completed quality measurement uses Rust TCP and HTTPS score", quality_native, 100)
+    see("Run network test", 20)
+    ok("actual network quality probe used both Rust kernels in shrunk release")
     screenshot("12-quality")
     tap("Wi-Fi", last=True)
     time.sleep(3)

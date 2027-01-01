@@ -265,3 +265,117 @@ mod tests {
         assert_eq!(out, [1.0, 90.0, 90.0]);
     }
 }
+
+// Network quality probes are already completed Android socket timings. A failed
+// attempt is represented by -1; never bridge its neighbours for jitter.
+const MAX_QUALITY: usize = 256;
+const MAX_LATENCY_MS: i64 = 86_400_000;
+
+fn quality_summary(samples: &[i64]) -> Option<[f64; 4]> {
+    if samples.len() > MAX_QUALITY || samples.iter().any(|&x| !(-1..=MAX_LATENCY_MS).contains(&x)) {
+        return None;
+    }
+    let mut valid = [0i64; MAX_QUALITY];
+    let mut successes = 0usize;
+    let mut variation = 0f64;
+    let mut pairs = 0usize;
+    let mut previous = -1;
+    for &ms in samples {
+        if ms >= 0 {
+            valid[successes] = ms;
+            successes += 1;
+            if previous >= 0 {
+                variation += (previous-ms).abs() as f64;
+                pairs += 1;
+            }
+        }
+        previous = ms;
+    }
+    if successes == 0 { return Some([f64::NAN, f64::NAN, 0.0, f64::NAN]); }
+    valid[..successes].sort_unstable();
+    let median = valid[successes/2] as f64;
+    let jitter = if pairs == 0 { f64::NAN } else { variation / pairs as f64 };
+    let raw = 100.0 - median * 0.35 - (if jitter.is_nan() {0.0} else {jitter}) * 0.7
+        - ((samples.len()-successes) * 12) as f64;
+    // On this finite bounded input, Kotlin roundToInt is floor(raw + 0.5).
+    // After clipping negative values to zero the cast is equivalent.
+    let grade = (raw + 0.5).clamp(0.0, 100.0) as i32;
+    Some([median, jitter, successes as f64, grade as f64])
+}
+
+// SAFETY: the C bridge supplies checked distinct local buffers and their sizes.
+// No Android objects, network operations or retained references are involved.
+#[no_mangle]
+pub unsafe extern "C" fn speedtester_quality_summary(input:*const i64, len:usize, out:*mut f64) -> bool {
+    if input.is_null() || out.is_null() || len > MAX_QUALITY { return false; }
+    let Some(result) = quality_summary(unsafe { core::slice::from_raw_parts(input, len) }) else { return false; };
+    unsafe { core::ptr::copy_nonoverlapping(result.as_ptr(), out, result.len()); }
+    true
+}
+
+// Only Internet/Browsing endpoints arrive here: triples [attempts, responses,
+// response latency or -1]. HTTP response codes are intentionally not used.
+fn overall_quality(tcp_grade:i32, endpoints:&[i64]) -> Option<i32> {
+    if !(-1..=100).contains(&tcp_grade) || endpoints.len()%3 != 0 || endpoints.len()/3 > MAX_QUALITY {return None;}
+    let mut attempts=0i64;
+    let mut responses=0i64;
+    let mut timings=[0i64;MAX_QUALITY];
+    let mut count=0usize;
+    for e in endpoints.chunks_exact(3) {
+        if !(0..=1000).contains(&e[0]) || !(0..=1000).contains(&e[1]) ||
+            !(-1..=MAX_LATENCY_MS).contains(&e[2]) {return None;}
+        attempts+=e[0]; responses+=e[1];
+        if e[1]>0 && e[2]>=0 {timings[count]=e[2]; count+=1;}
+    }
+    if attempts==0 || responses==0 || count==0 {return Some(-2);}
+    let reliability=100.0*responses.min(attempts) as f64 / attempts as f64;
+    timings[..count].sort_unstable();
+    let responsiveness=(100.0-(timings[count/2]-100).max(0) as f64 * 0.08).clamp(0.0,100.0);
+    let score=if tcp_grade < 0 {
+        (reliability*0.70+responsiveness*0.30+0.5).clamp(0.0,79.0)
+    } else {
+        (tcp_grade as f64*0.60+reliability*0.25+responsiveness*0.15+0.5).clamp(0.0,100.0)
+    };
+    Some(score as i32)
+}
+#[no_mangle]
+pub unsafe extern "C" fn speedtester_overall_quality(tcp_grade:i32,input:*const i64,len:usize)->i32 {
+    if input.is_null() || len > MAX_QUALITY*3 {return -1;}
+    overall_quality(tcp_grade,unsafe {core::slice::from_raw_parts(input,len)}).unwrap_or(-1)
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+    #[test] fn jitter_never_bridges_failure() {
+        let v=quality_summary(&[10,-1,100]).unwrap();
+        assert_eq!(v[0],100.0);assert!(v[1].is_nan());assert_eq!(v[2],2.0);assert_eq!(v[3],53.0);
+        let pair=quality_summary(&[10,14,-1,100,110]).unwrap();
+        assert_eq!(pair[0],100.0);assert_eq!(pair[1],7.0);
+    }
+    #[test] fn no_invented_score_or_jitter() {
+        for s in [&[][..],&[-1,-1][..]] {
+            let v=quality_summary(s).unwrap();assert!(v[0].is_nan()&&v[1].is_nan()&&v[3].is_nan());assert_eq!(v[2],0.0);
+        }
+        assert!(quality_summary(&[-2]).is_none());
+        assert!(quality_summary(&[i64::MAX]).is_none());
+        assert!(quality_summary(&[1;MAX_QUALITY+1]).is_none());
+    }
+    #[test] fn upper_median_and_clip() {
+        assert_eq!(quality_summary(&[1,1]).unwrap()[3],100.0);
+        let v=quality_summary(&[1,2,3,99]).unwrap();assert_eq!(v[0],3.0);assert_eq!(v[1],98.0/3.0);
+        assert_eq!(quality_summary(&[99999]).unwrap()[3],0.0);
+        assert_eq!(quality_summary(&[1;MAX_QUALITY]).unwrap()[2],MAX_QUALITY as f64);
+    }
+    #[test] fn overall_conservative_https_only_and_invalids() {
+        assert_eq!(overall_quality(-1,&[1,1,10]),Some(79));
+        assert_eq!(overall_quality(100,&[1,1,100]),Some(100));
+        assert_eq!(overall_quality(100,&[2,1,100]),Some(88));
+        assert_eq!(overall_quality(100,&[1,0,-1]),Some(-2));
+        assert_eq!(overall_quality(100,&[1,1,-1]),Some(-2));
+        assert_eq!(overall_quality(-1,&[]),Some(-2));
+        assert_eq!(overall_quality(101,&[1,1,10]),None);
+        assert_eq!(overall_quality(80,&[1,1]),None);
+        assert_eq!(overall_quality(80,&[1,1,i64::MAX]),None);
+    }
+}

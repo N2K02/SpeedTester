@@ -67,4 +67,55 @@ internal object NativeThroughput {
         if (trimmed != null && (!trimmed.isFinite() || trimmed < 0.0 || trimmed > result[1] * (1.0 + 1e-12))) return null
         return Summary(result[0] == 1.0, result[1], trimmed, usedRust = true)
     }
+
+    // Already measured bounded probe durations only; Android owns network sockets.
+    private external fun qualityNative(values: LongArray): DoubleArray?
+    private external fun overallQualityNative(grade: Int, values: LongArray): Int
+
+    internal data class QualityResult(val median: Long?, val jitter: Double?, val successes: Int, val grade: Int?)
+    internal data class OverallResult(val grade: Int?)
+
+    internal fun quality(samples: List<Long?>): QualityResult? {
+        if (!available || samples.size > MAX_POINTS || samples.any { it != null && it !in 0L..86_400_000L }) return null
+        val packed = LongArray(samples.size) { samples[it] ?: -1L }
+        val result = try { qualityNative(packed) }
+        catch (_: LinkageError) { null } catch (_: SecurityException) { null } ?: return null
+        return decodeQuality(result, samples.size)
+    }
+
+    internal fun decodeQuality(r: DoubleArray, attempts: Int): QualityResult? {
+        if (r.size != 4 || attempts !in 0..MAX_POINTS || !r[2].isFinite() ||
+            r[2] != r[2].toInt().toDouble() || r[2].toInt() !in 0..attempts) return null
+        val count = r[2].toInt()
+        if (count == 0) {
+            return if (r[0].isNaN() && r[1].isNaN() && r[3].isNaN())
+                QualityResult(null,null,0,null) else null
+        }
+        if (!r[0].isFinite() || r[0] !in 0.0..86_400_000.0 || r[0] != r[0].toLong().toDouble() ||
+            (!r[1].isNaN() && (!r[1].isFinite() || r[1] !in 0.0..86_400_000.0)) ||
+            !r[3].isFinite() || r[3] !in 0.0..100.0 || r[3] != r[3].toInt().toDouble()) return null
+        return QualityResult(r[0].toLong(),r[1].takeUnless { it.isNaN() },count,r[3].toInt())
+    }
+
+    internal fun overallQuality(tcp: QualitySample, endpoints: List<QualityEndpoint>): OverallResult? {
+        if (!available || endpoints.size > MAX_POINTS) return null
+        val generic = endpoints.filter { it.service == "Internet" || it.service == "Browsing" }
+        if (tcp.grade != null && tcp.grade !in 0..100 || generic.any {
+                it.attempted !in 0..1000 || it.responses !in 0..1000 ||
+                (it.latencyMs != null && it.latencyMs !in 0L..86_400_000L)
+            }) return null
+        val packed = LongArray(generic.size * 3)
+        generic.forEachIndexed { i,e ->
+            packed[3*i] = e.attempted.toLong()
+            packed[3*i+1] = e.responses.toLong()
+            packed[3*i+2] = e.latencyMs ?: -1L
+        }
+        val result = try { overallQualityNative(tcp.grade ?: -1, packed) }
+        catch (_: LinkageError) { -1 } catch (_: SecurityException) { -1 }
+        return when (result) {
+            -2 -> OverallResult(null)
+            in 0..100 -> OverallResult(result)
+            else -> null
+        }
+    }
 }

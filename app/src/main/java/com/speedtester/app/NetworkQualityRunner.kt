@@ -262,14 +262,18 @@ object NetworkQualityRunner {
             }
         }
         checkNetwork()
-        val tcp = NetworkQualityLogic.evaluate(tcpSamples)
+        val tcp = NetworkQualityLogic.evaluate(tcpSamples) { rust ->
+            AppLog.add("QUALITY", "TCP summary engine: " + if (rust) "rust" else "fallback")
+        }
         val rxEnd = TrafficStats.getUidRxBytes(Process.myUid())
         val txEnd = TrafficStats.getUidTxBytes(Process.myUid())
         val traffic = if (minOf(rxStart, txStart, rxEnd, txEnd) < 0 ||
             rxEnd < rxStart || txEnd < txStart) null
             else (rxEnd - rxStart) + (txEnd - txStart)
         return QualityReport(started, profile, snapshot, tcp, endpointResults,
-            QualityReportLogic.overall(tcp, endpointResults),
+            QualityReportLogic.overall(tcp, endpointResults) { rust ->
+                AppLog.add("QUALITY", "HTTPS score engine: " + if (rust) "rust" else "fallback")
+            },
             QualityReportLogic.findings(snapshot, tcp, endpointResults),
             durationMs = SystemClock.elapsedRealtime() - wallStart,
             processCpuMs = Process.getElapsedCpuTime() - cpuStart,

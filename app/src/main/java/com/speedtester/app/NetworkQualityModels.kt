@@ -67,7 +67,13 @@ object QualityReportLogic {
     /** Only generic Internet/browsing connectivity affects the score.
      * Gaming/streaming/messaging sites may reject bots or HEAD/GET probes for policy reasons.
      */
-    fun overall(tcp: QualitySample, endpoints: List<QualityEndpoint>): Int? {
+    fun overall(tcp: QualitySample, endpoints: List<QualityEndpoint>, backend: (Boolean) -> Unit = {}): Int? {
+        val native = NativeThroughput.overallQuality(tcp, endpoints)
+        backend(native != null)
+        return if (native != null) native.grade else overallKotlin(tcp, endpoints)
+    }
+
+    internal fun overallKotlin(tcp: QualitySample, endpoints: List<QualityEndpoint>): Int? {
         val generic = endpoints.filter { it.service == "Internet" || it.service == "Browsing" }
         val attempts = generic.sumOf { it.attempted }
         val responses = generic.sumOf { it.responses }
