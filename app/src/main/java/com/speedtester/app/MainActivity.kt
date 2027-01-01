@@ -59,6 +59,7 @@ import androidx.compose.foundation.clickable
 import dev.n2k02.updater.hasPendingUpdate
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -232,10 +233,12 @@ private fun SpeedTesterApp(context: Context, testWanted: Boolean, onTestHandled:
     var failedProbes by remember { mutableIntStateOf(0) }
     var probeCount by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
-    var activeTab by remember { mutableIntStateOf(0) }
+    // Preserve navigation through Activity recreation (for example, a font-size change).
+    // Selected history details already return to History if the in-memory item is unavailable.
+    var activeTab by rememberSaveable { mutableIntStateOf(0) }
     // History opens on speed results by default, or quality results when requested.
-    var historyInitialTab by remember { mutableIntStateOf(0) }
-    var showUpdateDetails by remember { mutableStateOf(false) }
+    var historyInitialTab by rememberSaveable { mutableIntStateOf(0) }
+    var showUpdateDetails by rememberSaveable { mutableStateOf(false) }
     val updateStatus by LiveUpdater.controller.status.collectAsState()
     val activityLog = remember { mutableStateListOf("Ready. Start a test to see live diagnostics here.") }
     var netInfo by remember { mutableStateOf(NetworkInfo("Checking…", false, "—", "—", "—", "—", "", "Unavailable", "Unavailable")) }

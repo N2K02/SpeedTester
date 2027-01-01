@@ -41,6 +41,15 @@ class SettingsConsistencyContractTest {
         assertTrue(permissions.contains("LocalNetworkAccess.exists()"))
         assertTrue(permissions.contains("Settings.ACTION_LOCATION_SOURCE_SETTINGS"))
     }
+    @Test fun activityRecreationKeepsCurrentSettingsPageWithoutRetainingPrivateResultPayload() {
+        val relative = "app/src/main/java/com/speedtester/app/MainActivity.kt"
+        val source = listOf(File(relative), File("../$relative")).first { it.isFile }.readText()
+        assertTrue(source.contains("var activeTab by rememberSaveable { mutableIntStateOf(0) }"))
+        assertTrue(source.contains("var historyInitialTab by rememberSaveable { mutableIntStateOf(0) }"))
+        assertTrue(source.contains("var showUpdateDetails by rememberSaveable { mutableStateOf(false) }"))
+        assertTrue(source.contains("var selectedHistory by remember { mutableStateOf<TestResult?>(null) }"))
+        assertTrue(source.contains("if (result == null) {\n                        LaunchedEffect(Unit) { activeTab = 1 }"))
+    }
     @Test fun qualityPageUsesSharedSurfaceInsteadOfFixedDarkGradient() {
         val root = listOf(File("src/main/java/com/speedtester/app"), File("app/src/main/java/com/speedtester/app")).first { it.isDirectory }
         val quality = File(root, "NetworkQualityPage.kt").readText()
