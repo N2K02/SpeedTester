@@ -11,6 +11,7 @@ import collections
 import re
 import shlex
 import struct
+import xml.etree.ElementTree as ET
 import json
 from pathlib import Path
 import subprocess
@@ -44,6 +45,15 @@ def awake():
 def starts():
     """release build starts and finds a server by itself"""
     install(sys.argv[1], PACKAGE)
+    probe = os.environ.get("UPDATER_PROBE_APK")
+    if probe:
+        adb("install", "-r", probe)
+        result = shell("am instrument -w -r com.speedtester.updaterprobe/.UpdaterProbe", timeout=120)
+        Path(OUT, "updater-native-probe.txt").write_text(result)
+        if "NATIVE_UPDATER_ASSERTIONS_PASSED" not in result or "INSTRUMENTATION_CODE: -1" not in result:
+            raise CheckFailed("actual separate signed updater native probe failed")
+        ok("actual signed target native updater object/array/malformed/offset probe")
+        shell(f"am force-stop {PACKAGE}")
     shell(f"am start -W -n {PACKAGE}/.MainActivity")
     time.sleep(4)
     alive(PACKAGE)
@@ -317,8 +327,16 @@ def pages():
     # A manual experimental metadata check uses the new native array scanner;
     # the disposable test restores its original default, never installs an update.
     tap("Experimental updates")
-    wait_for("shared Rust updater array scanner active in the signed app", lambda:
-        "Rust metadata array scan active" in adb("logcat", "-d", "-s", "N2K02Updater:I", "*:S"), 45)
+    try:
+        wait_for("shared Rust updater array scanner active in the signed app", lambda:
+            "Rust metadata array scan active" in adb("logcat", "-d", "-s", "N2K02Updater:I", "*:S"), 45)
+    except CheckFailed:
+        external=explicit_github_outage(texts())
+        proof=Path(OUT,"updater-native-probe.txt")
+        if not external or not proof.is_file() or "NATIVE_UPDATER_ASSERTIONS_PASSED" not in proof.read_text():
+            raise
+        screenshot("updater-external-unavailable")
+        print("GitHub runner external unavailable (actual signed parser independently verified):",external)
     tap("Experimental updates")
     alive(PACKAGE)
     screenshot("11-updates")
@@ -326,6 +344,7 @@ def pages():
     time.sleep(3)
     see("Experimental updates")
     screenshot("11-updates-dark")
+    assert_neutral_updater_panel()
     shell("cmd uimode night no")
     time.sleep(3)
     back()
@@ -352,19 +371,17 @@ def pages():
     time.sleep(3)
     tap("Settings", last=True)
     for _ in range(5):
-        if "Server map" in texts():
+        if "Server map" in wait_for("settings accessibility tree available", texts, 15):
             break
         swipe()
     tap("Server map")
-    for _ in range(4):
+    def map_or_permission():
         visible = texts()
         denial = next((label for label in visible if label.lower().replace("’", "'") == "don't allow"), None)
-        if denial:
-            tap(denial)
-            break
-        if "Mauritius test servers" in visible:
-            break
-        time.sleep(1)
+        return denial or ("map" if "Mauritius test servers" in visible else None)
+    outcome = wait_for("actual server map or optional Android location dialog", map_or_permission, 30)
+    if outcome != "map":
+        tap(outcome)
     see("Mauritius test servers", 30)
     screenshot("server-map-dark")
     back()
@@ -404,6 +421,42 @@ def pages():
     screenshot("14-dark")
     shell("cmd uimode night no")
     time.sleep(2)
+
+
+def explicit_github_outage(labels):
+    return next((label for label in labels if
+        re.fullmatch(r"GitHub is limiting update checks from this network \(HTTP (?:403|429)\)\. Try again in about an hour\.", label)
+        or label == "Failed to connect to api.github.com/127.0.0.2:443"), None)
+
+
+def assert_neutral_updater_panel():
+    titles={"Check for updates","Checking for updates","You're up to date","New update available",
+            "Downloading update","Ready to install","Installation permission needed","Update needs attention"}
+    def visible_titles():
+        shell("rm -f /sdcard/updater-panel.xml; uiautomator dump /sdcard/updater-panel.xml")
+        root=ET.fromstring(shell("cat /sdcard/updater-panel.xml"))
+        return [n for n in root.iter("node") if n.get("text","") in titles]
+    candidates=visible_titles()
+    # The Experimental switch may have scrolled the status card out of view.
+    # Bring the original card back into the viewport, never accept a global fill.
+    for _ in range(3):
+        if candidates: break
+        frame=adb("exec-out","screencap",binary=True)
+        width,height=struct.unpack_from("<II",frame)
+        adb("shell","input","swipe",str(width//2),str(height//3),
+            str(width//2),str(height*3//4),"300")
+        time.sleep(1)
+        candidates=visible_titles()
+    data=adb("exec-out","screencap",binary=True);w,h=struct.unpack_from("<II",data);raw=data[-w*h*4:]
+    for node in candidates:
+        a,b,c,d=map(int,re.findall(r"\d+",node.get("bounds","")))
+        if not (0<=a<c<=w and 0<=b<d<=h): continue
+        count=sum(raw[(y*w+x)*4:(y*w+x)*4+3]==bytes((37,37,37))
+                  for y in range(b,d) for x in range(a,c))
+        if count >= (c-a)*(d-b)*.20:
+            print(f"Actual updater panel neutral #252525: {node.get('text')} {count} pixels")
+            return
+    raise CheckFailed("Actual dark updater status panel is not the neutral host raised surface")
 
 
 def platform_rgb(role, mode):
@@ -496,6 +549,7 @@ def stable_baseline():
 if __name__ == "__main__":
     subprocess.check_call([sys.executable, ".github/scripts/test_reliability.py"])
     subprocess.check_call([sys.executable, ".github/scripts/test_verify_rust_apk.py"])
+    subprocess.check_call([sys.executable, ".github/scripts/test_updater_external_gate.py"])
     run(PACKAGE, [stable_baseline, starts, vibrates, stops, measures, measures_saved_history, tile, locked_tile, asks, arne_manual_consent, pages, system_palettes]
         if os.environ.get("STABLE_APK") else [starts, vibrates, stops, measures, measures_saved_history, tile, locked_tile, asks, arne_manual_consent, pages, system_palettes])
     ui_variant(PACKAGE, OUT, "Quit")

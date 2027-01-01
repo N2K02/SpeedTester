@@ -76,8 +76,8 @@ dependencies {
     implementation("dev.n2k02:theme:0.1.0-exp-bbf520932885") {
         version { strictly("0.1.0-exp-bbf520932885") }
     }
-        implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") {
-        version { strictly("0.1.0-exp-f5b2db900457") }
+        implementation("dev.n2k02:updater:0.1.0-exp-11a68d0c2f74") {
+        version { strictly("0.1.0-exp-11a68d0c2f74") }
     }
 }
 
@@ -98,7 +98,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // This one reviewed immutable updater is admitted only with the checksum gate below.
-            if (version == "0.1.0-exp-f5b2db900457") return@forEach
+            if (version == "0.1.0-exp-11a68d0c2f74") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -130,8 +130,8 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
             check(shizukuProviders == setOf("13.1.5")) { "$name resolved unexpected Shizuku provider $shizukuProviders" }
             val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
                 .associate { it.name to it.version }
-            check(shared == mapOf("theme" to "0.1.0-exp-bbf520932885", "updater" to "0.1.0-exp-f5b2db900457")) {
-                "$name resolved shared packages $shared; expected published theme 0.1.0-exp-bbf520932885 and updater 0.1.0-exp-f5b2db900457."
+            check(shared == mapOf("theme" to "0.1.0-exp-bbf520932885", "updater" to "0.1.0-exp-11a68d0c2f74")) {
+                "$name resolved shared packages $shared; expected published theme 0.1.0-exp-bbf520932885 and updater 0.1.0-exp-11a68d0c2f74."
             }
             val versions = selected.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
@@ -236,19 +236,19 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 }
 
 
-// Independently read back the reviewed staged/signed/R8 tested publication (Updater PR #48, exact f5b2db900457).
+// Independently read back the reviewed staged/signed/R8 tested publication (Updater PR #48, exact 11a68d0c2f74).
 val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdaterArtifact") {
     group = "verification"
     description = "Require the reviewed immutable updater AAR and exact NetworkCore dependency edge"
     doLast {
-        val updaterVersion = "0.1.0-exp-f5b2db900457"
+        val updaterVersion = "0.1.0-exp-11a68d0c2f74"
         val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
         val artifact = configurations.detachedConfiguration(
             dependencies.create("dev.n2k02:updater:$updaterVersion@aar")
         ).apply { isTransitive = false }.singleFile
         val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
             .joinToString("") { "%02x".format(it.toInt() and 255) }
-        check(digest == "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4") {
+        check(digest == "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698") {
             "Shared updater experimental AAR checksum mismatch"
         }
         ZipFile(artifact).use { aar ->
@@ -282,7 +282,7 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 val dashboardThemeVersion = "0.1.0-exp-bbf520932885"
 val dashboardThemeSha256 = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
 configurations.configureEach {
-    resolutionStrategy.force("dev.n2k02:theme:$dashboardThemeVersion", "dev.n2k02:updater:0.1.0-exp-f5b2db900457")
+    resolutionStrategy.force("dev.n2k02:theme:$dashboardThemeVersion", "dev.n2k02:updater:0.1.0-exp-11a68d0c2f74")
 }
 val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
     group = "verification"

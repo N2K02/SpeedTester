@@ -1,10 +1,9 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-69-run-474 -->
+<!-- Compared with: experimental-pr-69-run-477 -->
 
-- Improved: Controls and selection colors follow Android's current system theme, with neutral dark panels.
-- Added: Optional verified Shizuku automatic updates when the app is not in use; pending and active tests require manual updates.
+- Improved: Update status cards now use neutral surfaces while action buttons follow Android’s system accent.
 
 ## Stable
 <!-- Compared with: v11.0 -->

@@ -16,3 +16,6 @@ dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_P
 } }
 rootProject.name = "SpeedTester"
 include(":app")
+
+// Disposable signed release-verification fixture, excluded from product builds.
+if (providers.gradleProperty("updaterProbe").orNull == "true") include(":updaterprobe")

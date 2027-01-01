@@ -33,13 +33,19 @@ jobs:
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          gradle --no-daemon assembleRelease
+          gradle --no-daemon :app:assembleRelease :updaterprobe:assembleDebug -PupdaterProbe=true
           keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -storepass android -alias check \
             -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Emulator check"
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/updater-probe.apk" updaterprobe/build/outputs/apk/debug/updaterprobe-debug.apk
           "$BT/apksigner" verify "$RUNNER_TEMP/app.apk"
+          "$BT/apksigner" verify "$RUNNER_TEMP/updater-probe.apk"
+          if unzip -l "$RUNNER_TEMP/updater-probe.apk" | grep -Eq 'libn2k02_updater_metadata.so'; then
+            echo "Probe must not contain target updater native library"; exit 1
+          fi
           "$BT/aapt2" dump xmltree "$RUNNER_TEMP/app.apk" --file AndroidManifest.xml > "$RUNNER_TEMP/host-manifest.txt"
           test "$(grep -cF 'rikka.shizuku.ShizukuProvider' "$RUNNER_TEMP/host-manifest.txt")" = 1
           grep -F 'android.permission.INTERACT_ACROSS_USERS_FULL' "$RUNNER_TEMP/host-manifest.txt"
@@ -85,6 +91,7 @@ jobs:
           CHECK_OUT: ${{ runner.temp }}/emulator-out
           STABLE_APK: ${{ runner.temp }}/stable.apk
           STABLE_RELEASE_METADATA: ${{ runner.temp }}/stable-release.json
+          UPDATER_PROBE_APK: ${{ runner.temp }}/updater-probe.apk
         run: python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
       - name: Keep screenshots and log
         if: always()

@@ -5,8 +5,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-REVIEWED_UPDATER = "0.1.0-exp-f5b2db900457"
-UPDATER_SHA256 = "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4"
+REVIEWED_UPDATER = "0.1.0-exp-11a68d0c2f74"
+UPDATER_SHA256 = "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698"
 
 def supported_updater_version(version):
     return version == REVIEWED_UPDATER or (
