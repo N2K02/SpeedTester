@@ -14,7 +14,18 @@ data class QualitySample(
 )
 
 object NetworkQualityLogic {
-    fun evaluate(samples: List<Long?>): QualitySample {
+    fun evaluate(samples: List<Long?>, backend: (Boolean) -> Unit = {}): QualitySample {
+        val native = NativeThroughput.quality(samples)
+        backend(native != null)
+        if (native == null) return evaluateKotlin(samples)
+        val failures = samples.size - native.successes
+        return QualitySample(native.median, native.jitter, native.successes, samples.size, native.grade,
+            if (native.successes == 0) "TCP target unavailable; this does not prove the internet is down."
+            else if (failures > 0) "$failures TCP connections failed; this does not measure packet loss"
+            else "TCP connection responsiveness")
+    }
+
+    internal fun evaluateKotlin(samples: List<Long?>): QualitySample {
         val valid = samples.filterNotNull()
         if (valid.isEmpty()) return QualitySample(null, null, 0, samples.size, null,
             "TCP target unavailable; this does not prove the internet is down.")

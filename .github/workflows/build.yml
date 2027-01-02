@@ -44,6 +44,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
+      - uses: ./.github/actions/throughput-rust
 
       - name: Configure APK build channel
         run: |
@@ -91,12 +92,16 @@ jobs:
           else
             echo "VERSION_SUFFIX=" >> "$GITHUB_ENV"
           fi
-          prev=""
-          if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null; then prev="$last"; fi
-          [ -n "$prev" ] || prev=$(git tag -l 'build-*' | sort -V | tail -1 || true)
-          if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
-          changes=$(git log --no-merges --pretty='- %s' $range | head -40)
-          [ -n "$changes" ] || changes="- Rebuild, no code changes"
+          # Channel-specific notes must compare against the previous published APK.
+          # Ignore this same run's tag on a workflow retry.
+          channel=Stable
+          prev="${last:-none}"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            channel=Experimental
+            previous_experimental=$(git tag -l 'experimental-pr-*-run-*' | python3 -c 'import re,sys; n=int(sys.argv[1]); tags=[(int(m.group(1)),line.strip()) for line in sys.stdin if (m:=re.fullmatch(r"experimental-pr-[0-9]+-run-([0-9]+)",line.strip())) and int(m.group(1))<n]; print(max(tags)[1] if tags else "")' "$GITHUB_RUN_NUMBER")
+            [ -z "$previous_experimental" ] || prev="$previous_experimental"
+          fi
+          changes=$(python3 .github/scripts/release_notes.py "$channel" "$prev") || exit 1
           {
             echo "## $APP $ver"
             echo "Version code: $VERSION_CODE"
@@ -165,6 +170,20 @@ jobs:
             --out "${APK_NAME:-$APP-$VERSION}.apk" $APK_INPUT
           rm -rf "$K"
           "$BT/apksigner" verify --verbose --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
+
+      - name: Verify signed native payload size and 16 KiB APK alignment
+        run: |
+          set -euo pipefail
+          apk="${APK_NAME:-$APP-$VERSION}.apk"
+          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -c -P 16 4 "$apk"
+          python3 .github/scripts/test_verify_rust_apk.py
+          python3 .github/scripts/verify_rust_apk.py "$apk" --out "$RUNNER_TEMP/rust-apk-size.json"
+      - name: Preserve native package measurements
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-size
+          path: ${{ runner.temp }}/rust-apk-size.json
 
       - name: Upload APK (workflow artifact)
         uses: actions/upload-artifact@v7

@@ -1,9 +1,6 @@
 name: Emulator check
 # Installs the shrunk release build on an emulator and uses it. No signing secrets, nothing published.
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,18 +23,33 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
+      - uses: ./.github/actions/throughput-rust
       - name: Build the release APK and sign it with a throwaway key
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          gradle --no-daemon assembleRelease
+          gradle --no-daemon :app:assembleRelease :updaterprobe:assembleDebug -PupdaterProbe=true
           keytool -genkeypair -keystore "$RUNNER_TEMP/check.p12" -storetype PKCS12 -storepass android -alias check \
             -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Emulator check"
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/check.p12" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/updater-probe.apk" updaterprobe/build/outputs/apk/debug/updaterprobe-debug.apk
+          "$BT/apksigner" verify "$RUNNER_TEMP/app.apk"
+          "$BT/apksigner" verify "$RUNNER_TEMP/updater-probe.apk"
+          if unzip -l "$RUNNER_TEMP/updater-probe.apk" | grep -Eq 'libn2k02_updater_metadata.so'; then
+            echo "Probe must not contain target updater native library"; exit 1
+          fi
+          "$BT/aapt2" dump xmltree "$RUNNER_TEMP/app.apk" --file AndroidManifest.xml > "$RUNNER_TEMP/host-manifest.txt"
+          if grep -F 'rikka.shizuku.ShizukuProvider' "$RUNNER_TEMP/host-manifest.txt"; then
+            echo 'Obsolete updater provider present' >&2; exit 1
+          fi
+          if unzip -l "$RUNNER_TEMP/app.apk" | grep -F 'libn2k02_updater_metadata.so'; then
+            echo 'Obsolete updater native library present' >&2; exit 1
+          fi
       - name: Start the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -66,9 +78,20 @@ jobs:
           done
           if [ $ready = 0 ]; then tail -60 "$RUNNER_TEMP/emulator.log"; df -h "$HOME"; exit 1; fi
           "$SDK/platform-tools/adb" shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; input keyevent 82"
+      - name: Fetch and verify the current stable APK for comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/fetch_stable_for_baseline.sh "$RUNNER_TEMP/stable.apk" "$RUNNER_TEMP/stable-release.json"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"; BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/stable.apk"
+
       - name: Use the app
         env:
           CHECK_OUT: ${{ runner.temp }}/emulator-out
+          STABLE_APK: ${{ runner.temp }}/stable.apk
+          STABLE_RELEASE_METADATA: ${{ runner.temp }}/stable-release.json
+          UPDATER_PROBE_APK: ${{ runner.temp }}/updater-probe.apk
         run: python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk"
       - name: Keep screenshots and log
         if: always()

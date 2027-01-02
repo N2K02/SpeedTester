@@ -77,6 +77,10 @@ class TestTileService : TileService() {
     @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
+        if (!SpeedUpdateAdmission.shared.beginTileRequest()) {
+            Toast.makeText(this, SpeedUpdateAdmission.WAIT_MESSAGE, Toast.LENGTH_SHORT).show()
+            return
+        }
         val intent = Intent(this, MainActivity::class.java)
             .putExtra(TestRequest.EXTRA_KEY, TestRequest.fromTile.ask(SystemClock.elapsedRealtime()))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

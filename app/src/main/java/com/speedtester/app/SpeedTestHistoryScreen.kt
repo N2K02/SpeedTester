@@ -20,16 +20,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-private val downColor = Color(0xFF40B8FF)
-private val upColor = Color(0xFFAD6DFF)
-private val latencyColor = Color(0xFF47DDB5)
-private val pingColor = Color(0xFFF5BF3E)
+private val downColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF006874) else Color(0xFF8CBAC4)
+private val upColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF5B3BA6) else Color(0xFFB3A0D1)
+private val latencyColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF08633E) else MaterialTheme.colorScheme.onSurfaceVariant
+private val pingColor: Color @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF805000) else MaterialTheme.colorScheme.onSurfaceVariant
 
 internal enum class HistoryFilter { ALL, WIFI, MOBILE }
 internal enum class HistoryOrder { LATEST, OLDEST, FASTEST, LOWEST_PING }
@@ -71,26 +72,24 @@ private fun HMetric(label: String, value: String, hint: String, tint: Color, mod
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = tint, fontWeight = FontWeight.Bold)
         Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(hint, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+            maxLines = 3)
+        Text(hint, style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun SummaryMetrics(item: TestResult) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HMetric("TCP PING", if (item.ping < 0) "—" else item.ping.toString() + " ms",
-            "Idle", pingColor, Modifier.weight(1f))
-        HMetric("JITTER", speed(item.jitter) + " ms", "Idle", upColor, Modifier.weight(1f))
-        HMetric("LOADED", if (item.loadedPing < 0) "—" else item.loadedPing.toString() + " ms",
-            "During test", latencyColor, Modifier.weight(1f))
-    }
+    ResponsiveDetailRow(8.dp,
+        { m -> HMetric("TCP PING", if (item.ping < 0) "—" else item.ping.toString() + " ms", "Idle", pingColor, m) },
+        { m -> HMetric("JITTER", speed(item.jitter) + " ms", "Idle", if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) upColor else MaterialTheme.colorScheme.onSurfaceVariant, m) },
+        { m -> HMetric("LOADED", if (item.loadedPing < 0) "—" else item.loadedPing.toString() + " ms", "During test", latencyColor, m) },
+    )
 }
 
 @Composable
 private fun HistoryResultCard(item: TestResult, open: () -> Unit) {
-    Card(onClick = open, shape = RoundedCornerShape(18.dp),
+    Card(onClick = open, shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -100,14 +99,12 @@ private fun HistoryResultCard(item: TestResult, open: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text((if (item.networkType.contains("Wi-Fi", true)) item.wifiSsid.takeIf { it != "Unavailable" }?.let { "Wi-Fi · " + it } ?: "Wi-Fi" else item.networkType), style = MaterialTheme.typography.labelMedium, color = downColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                HMetric("↓ DOWNLOAD", speed(item.download) + " Mbps",
-                    "Avg " + speed(item.downloadAverage) + " · Peak " + speed(item.downloadPeak),
-                    downColor, Modifier.weight(1f))
-                HMetric("↑ UPLOAD", speed(item.upload) + " Mbps",
-                    "Avg " + speed(item.uploadAverage) + " · Peak " + speed(item.uploadPeak),
-                    upColor, Modifier.weight(1f))
-            }
+            ResponsiveDetailRow(14.dp,
+                    { m -> HMetric("↓ DOWNLOAD", speed(item.download) + " Mbps",
+                        "Avg " + speed(item.downloadAverage) + " · Peak " + speed(item.downloadPeak), downColor, m) },
+                    { m -> HMetric("↑ UPLOAD", speed(item.upload) + " Mbps",
+                        "Avg " + speed(item.uploadAverage) + " · Peak " + speed(item.uploadPeak), upColor, m) },
+                )
             HorizontalDivider()
             SummaryMetrics(item)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -236,7 +233,7 @@ internal fun SpeedTestHistoryScreen(
 
 @Composable
 private fun DetailsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(shape = RoundedCornerShape(18.dp),
+    Card(shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
@@ -277,14 +274,12 @@ internal fun SpeedTestResultDetails(
         item {
             DetailsCard("Test result · " + showDate(result.date)) {
                 Text(if (result.networkType.contains("Wi-Fi", true) && result.wifiSsid != "Unavailable") "Wi-Fi · " + result.wifiSsid else result.networkType, color = downColor, style = MaterialTheme.typography.labelMedium)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    HMetric("↓ DOWNLOAD", speed(result.download) + " Mbps",
-                        "Avg " + speed(result.downloadAverage) + " · Peak " + speed(result.downloadPeak),
-                        downColor, Modifier.weight(1f))
-                    HMetric("↑ UPLOAD", speed(result.upload) + " Mbps",
-                        "Avg " + speed(result.uploadAverage) + " · Peak " + speed(result.uploadPeak),
-                        upColor, Modifier.weight(1f))
-                }
+                ResponsiveDetailRow(12.dp,
+                    { m -> HMetric("↓ DOWNLOAD", speed(result.download) + " Mbps",
+                        "Avg " + speed(result.downloadAverage) + " · Peak " + speed(result.downloadPeak), downColor, m) },
+                    { m -> HMetric("↑ UPLOAD", speed(result.upload) + " Mbps",
+                        "Avg " + speed(result.uploadAverage) + " · Peak " + speed(result.uploadPeak), upColor, m) },
+                )
                 HorizontalDivider()
                 SummaryMetrics(result)
             }

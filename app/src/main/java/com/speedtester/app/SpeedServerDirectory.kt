@@ -1,6 +1,7 @@
 package com.speedtester.app
 
 import androidx.compose.foundation.BorderStroke
+import dev.n2k02.theme.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,7 +37,7 @@ private fun ServerListCard(
     Card(
         onClick = onClick,
         enabled = !loading,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(if (chosen) 2.dp else 1.dp,
             if (chosen) selectionColor else MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(
@@ -68,21 +69,10 @@ private fun ServerListCard(
                     Text(server.sponsor.ifBlank { "Ookla server" },
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
+                        fontWeight = FontWeight.Bold)
                     if (server.uploadUrl.startsWith("https://", ignoreCase = true)) {
                         Spacer(Modifier.width(5.dp))
-                        Surface(shape = RoundedCornerShape(9.dp),
-                            color = Color(0xFF20C7B7).copy(alpha = 0.12f)) {
-                            Row(Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Lock, contentDescription = null,
-                                    modifier = Modifier.size(11.dp), tint = Color(0xFF48DDC8))
-                                Spacer(Modifier.width(3.dp))
-                                Text("HTTPS", color = Color(0xFF48DDC8),
-                                    style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
+                        N2K02DashboardStatusChip("HTTPS", N2K02DashboardTone.GOOD, compact = true)
                     }
                 }
                 Text(

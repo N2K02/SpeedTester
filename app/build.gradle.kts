@@ -1,3 +1,16 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.testing.Test
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -42,10 +55,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview:1.13.1")
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
-    implementation("androidx.navigation:navigation-compose:2.10.2")
-    implementation("androidx.room:room-runtime:2.8.5")
-    implementation("androidx.room:room-ktx:2.8.5")
-    implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("androidx.media3:media3-exoplayer:1.11.2")
@@ -58,8 +67,12 @@ dependencies {
 }
 
 dependencies {
-    implementation("dev.n2k02:theme:0.1.21")
-        implementation("dev.n2k02:updater:0.1.52")
+    implementation("dev.n2k02:theme:0.1.0-exp-bbf520932885") {
+        version { strictly("0.1.0-exp-bbf520932885") }
+    }
+        implementation("dev.n2k02:updater:0.1.0-exp-3de2e7f2c331") {
+        version { strictly("0.1.0-exp-3de2e7f2c331") }
+    }
 }
 
  
@@ -74,10 +87,12 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
             .flatMap { it.dependencies }
             .filter { it.group == "dev.n2k02" && it.name == "updater" }
         check(updaterDependencies.isNotEmpty()) {
-            "Missing dev.n2k02:updater dependency. Require a pinned version >= 0.1.19."
+            "Missing dev.n2k02:updater dependency. Require the exact verified experiment or a pinned stable version >= 0.1.19."
         }
         updaterDependencies.forEach { dependency ->
-            val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
+            val version = dependency.version ?: error("dev.n2k02:updater must use the exact verified experiment or a pinned stable version >= 0.1.19")
+            // This one reviewed immutable updater is admitted only with the checksum gate below.
+            if (version == "0.1.0-exp-3de2e7f2c331") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -105,10 +120,11 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
         for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
             val selected = configurations.getByName(name).incoming.resolutionResult.allComponents
                 .mapNotNull { it.moduleVersion }
+            check(selected.none { it.group == "dev.rikka.shizuku" }) { "$name must not ship obsolete updater Shizuku code" }
             val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
                 .associate { it.name to it.version }
-            check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.52")) {
-                "$name resolved shared packages $shared; expected published theme 0.1.21 and updater 0.1.52."
+            check(shared == mapOf("theme" to "0.1.0-exp-bbf520932885", "updater" to "0.1.0-exp-3de2e7f2c331")) {
+                "$name resolved shared packages $shared; expected published theme 0.1.0-exp-bbf520932885 and updater 0.1.0-exp-3de2e7f2c331."
             }
             val versions = selected.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
@@ -119,4 +135,160 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
+
+
+/** Register generated JNI sources with AGP, so debug/release builds both package the exact native output. */
+abstract class BuildRustThroughput @Inject constructor(private val execOps: ExecOperations) : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val nativeSource: DirectoryProperty
+
+    @get:Internal
+    abstract val sdkDirectory: DirectoryProperty
+
+    @get:Internal
+    abstract val cargoTargetDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun buildLibraries() {
+        execOps.exec {
+            commandLine("bash", nativeSource.file("build.sh").get().asFile.absolutePath,
+                "android", outputDirectory.get().asFile.absolutePath,
+                cargoTargetDirectory.get().asFile.absolutePath, sdkDirectory.get().asFile.absolutePath)
+        }
+    }
+}
+
+val buildRustThroughput = tasks.register<BuildRustThroughput>("buildRustThroughput") {
+    nativeSource.set(rootProject.layout.projectDirectory.dir("native/throughput"))
+    sdkDirectory.set(androidComponents.sdkComponents.sdkDirectory)
+    cargoTargetDirectory.set(layout.buildDirectory.dir("rust-throughput-target"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/rust-throughput-jni"))
+}
+androidComponents.onVariants { variant ->
+    requireNotNull(variant.sources.jniLibs).addGeneratedSourceDirectory(
+        buildRustThroughput, BuildRustThroughput::outputDirectory)
+}
+
+// A real JNI parity and timing test runs whenever the host library is supplied by CI.
+// Normal JVM-only unit tests retain a tested Kotlin fallback without requiring a host compiler.
+tasks.withType<Test>().configureEach {
+    providers.environmentVariable("SPEEDTESTER_NATIVE_TEST_LIB_DIR").orNull?.let { dir ->
+        systemProperty("java.library.path", dir)
+        systemProperty("speedtester.requireNative", "true")
+        testLogging.showStandardStreams = true
+    }
+}
+
+// Immutable official package: NetworkCore push 53278755520, publication job 164998198997.
+// Verify fetched AAR digest and four ABI/classpath gates before assembling.
+val arneVersion = "0.1.0-exp-504f687a4a62"
+val arneSha256 = "e2e1f938e16e81935f5ccb5c806e668531d63beed0df3abc8ba0ce0b1539f66a"
+require(Regex("0\\.1\\.0-exp-[a-f0-9]{12}").matches(arneVersion)) {
+    "ARNE requires a published immutable experimental version"
+}
+require(Regex("[a-f0-9]{64}").matches(arneSha256)) { "ARNE requires the verified AAR SHA-256" }
+dependencies { implementation("dev.n2k02:networkcore:" + arneVersion) }
+
+val verifyNetworkCoreArtifact by tasks.registering {
+    group = "verification"
+    doLast {
+        val exact = configurations.detachedConfiguration(
+            dependencies.create("dev.n2k02:networkcore:" + arneVersion + "@aar")
+        ).apply { isTransitive = false }.singleFile
+        val messageDigest = MessageDigest.getInstance("SHA-256")
+        exact.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n > 0) messageDigest.update(buffer, 0, n)
+            }
+        }
+        val actual = messageDigest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(actual == arneSha256) { "NetworkCore AAR checksum mismatch" }
+        ZipFile(exact).use { aar ->
+            for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"))
+                check(aar.getEntry("jni/" + abi + "/libn2k02_network_jni.so") != null) { "NetworkCore ABI missing: " + abi }
+        }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val selected = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }
+                .filter { it.group == "dev.n2k02" && it.name == "networkcore" }
+                .map { it.version }.toSet()
+            check(selected == setOf(arneVersion)) { "Unexpected resolved NetworkCore version in " + name }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyNetworkCoreArtifact)
+}
+
+
+// Independently read back the reviewed staged/signed/R8 tested publication (Updater PR #48, exact 3de2e7f2c331, publication job 165003356907).
+val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdaterArtifact") {
+    group = "verification"
+    description = "Require the reviewed immutable updater AAR and exact NetworkCore dependency edge"
+    doLast {
+        val updaterVersion = "0.1.0-exp-3de2e7f2c331"
+        val networkCoreVersion = "0.1.0-exp-504f687a4a62"
+        val artifact = configurations.detachedConfiguration(
+            dependencies.create("dev.n2k02:updater:$updaterVersion@aar")
+        ).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(digest == "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f") {
+            "Shared updater experimental AAR checksum mismatch"
+        }
+        ZipFile(artifact).use { aar ->
+            for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"))
+                check(aar.getEntry("jni/$abi/libn2k02_updater_metadata.so") == null) { "Obsolete updater native metadata must be absent: $abi" }
+        }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val graph = configurations.getByName(name).incoming.resolutionResult
+            val updater = graph.allComponents.mapNotNull { it.moduleVersion }
+                .filter { it.group == "dev.n2k02" && it.name == "updater" }.map { it.version }.toSet()
+            check(updater == setOf(updaterVersion)) { "$name selected unexpected shared updater $updater" }
+            if (name.endsWith("RuntimeClasspath")) {
+                val edges = graph.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
+                    .filter { it.from.moduleVersion?.group == "dev.n2k02" && it.from.moduleVersion?.name == "updater" }
+                    .filter { it.requested is org.gradle.api.artifacts.component.ModuleComponentSelector }
+                    .map { it.requested as org.gradle.api.artifacts.component.ModuleComponentSelector }
+                    .filter { it.group == "dev.n2k02" && it.module == "networkcore" }.map { it.version }.toSet()
+                check(edges == setOf(networkCoreVersion)) { "$name updater requested unexpected NetworkCore $edges" }
+            }
+        }
+        println("Verified exact experimental updater AAR and transitive NetworkCore dependency edge")
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyExperimentalUpdaterArtifact)
+}
+
+
+// Independently verified publication and signed consumer (Theme PR #26, run 53160049197).
+// Only the reviewed theme and updater modules are forced; the NetworkCore/Material3 guards remain.
+val dashboardThemeVersion = "0.1.0-exp-bbf520932885"
+val dashboardThemeSha256 = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
+configurations.configureEach {
+    resolutionStrategy.force("dev.n2k02:theme:$dashboardThemeVersion", "dev.n2k02:updater:0.1.0-exp-3de2e7f2c331")
+}
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    doLast {
+        val artifact = configurations.detachedConfiguration(
+            dependencies.create("dev.n2k02:theme:$dashboardThemeVersion@aar")
+        ).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(digest == dashboardThemeSha256) { "Shared dashboard Theme AAR checksum mismatch" }
+        println("Verified immutable dashboard Theme AAR $dashboardThemeVersion")
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyDashboardThemeArtifact)
 }

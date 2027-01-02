@@ -71,7 +71,9 @@ class TestTileTest {
 
     @Test fun theTileUsesTheStartButtonsPathAndItsOwnKey() {
         val main = File(root, "java/com/speedtester/app/MainActivity.kt").readText()
-        assertTrue(main.contains("onTestHandled(); askOrStart()"))
+        assertTrue(main.contains("askOrStart(); onTestHandled()"))
+        assertTrue(main.contains("SpeedUpdateAdmission.shared.begin(\"tile-accepted\")"))
+        assertTrue(main.contains("SpeedUpdateAdmission.shared.consumeTileRequest()"))
         // The only thing the launch carries is the one-time key, and only launches are asked for it.
         val tile = File(root, "java/com/speedtester/app/TestTileService.kt").readText()
         assertEquals(1, tile.split("putExtra(").size - 1)

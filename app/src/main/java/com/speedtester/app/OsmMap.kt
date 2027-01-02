@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -460,7 +461,17 @@ internal fun OsmTileMap(
     val anyVisibleTileLoaded = remember(neededUrls, tileVersion) { neededUrls.any { MapTileLoader.get(it) != null } }
     val selected = selectedIds.mapNotNull { id -> markers.firstOrNull { it.id == id } }
 
-    Box(modifier.background(MapBackground)) {
+    // Keep the actual tile imagery and marker palette; only app-owned
+    // loading/grid and overlay chrome follow the neutral dark surface roles.
+    val scheme = MaterialTheme.colorScheme
+    val light = scheme.surface.luminance() > 0.5f
+    val mapBackground = if (light) MapBackground else scheme.background
+    val mapGrid = if (light) MapGridLine else scheme.outlineVariant
+    val mapLoading = if (light) Color(0xDD101820) else scheme.surfaceContainerHigh
+    val mapSelection = if (light) Color(0xF0101820) else scheme.surfaceContainerHigh
+    val mapText = if (light) Color.White else scheme.onSurface
+    val mapMuted = if (light) Color(0xFF9FB0BA) else scheme.onSurfaceVariant
+    Box(modifier.background(mapBackground)) {
         Canvas(
             Modifier
                 .fillMaxSize()
@@ -498,7 +509,7 @@ internal fun OsmTileMap(
                 }
         ) {
             MapTileLoader.version.intValue // redraw when tiles arrive
-            drawTiles(camera, source, tileSize)
+            drawTiles(camera, source, tileSize, mapGrid)
             currentMarkers.filter { it.isOrigin }.forEach { drawOriginMarker(markerScreenPosition(it, camera, size.width.toInt(), size.height.toInt(), tileSize)) }
             // Servers that share (or nearly share) a position are merged into one pin with a count badge.
             clusterPins(currentMarkers, camera, size.width.toInt(), size.height.toInt(), tileSize, PIN_MERGE_RADIUS_DP.dp.toPx()).forEach { cluster ->
@@ -510,15 +521,15 @@ internal fun OsmTileMap(
         if (!anyVisibleTileLoaded) {
             Column(
                 Modifier.align(Alignment.Center).padding(24.dp)
-                    .background(Color(0xDD101820), RoundedCornerShape(12.dp)).padding(14.dp),
+                    .background(mapLoading, RoundedCornerShape(12.dp)).padding(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (failures >= 3) {
-                    Text("Map tiles could not be loaded", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                    Text(lastError ?: "Check your internet connection, then tap Reload.", color = Color(0xFF9FB0BA), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    Text("Map tiles could not be loaded", color = mapText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                    Text(lastError ?: "Check your internet connection, then tap Reload.", color = mapMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                 } else {
                     CircularProgressIndicator(color = PinTeal, modifier = Modifier.padding(4.dp))
-                    Text("Loading map…", color = Color(0xFF9FB0BA), style = MaterialTheme.typography.bodySmall)
+                    Text("Loading map…", color = mapMuted, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -528,7 +539,7 @@ internal fun OsmTileMap(
                 Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 84.dp, bottom = 30.dp)
                     .widthIn(max = 320.dp)
                     .heightIn(max = 230.dp)
-                    .background(Color(0xF0101820), RoundedCornerShape(12.dp))
+                    .background(mapSelection, RoundedCornerShape(12.dp))
                     .verticalScroll(rememberScrollState())
                     .padding(12.dp)
             ) {
@@ -536,9 +547,9 @@ internal fun OsmTileMap(
                     Text("${selected.size} servers at this location", color = PinTeal, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                 }
                 selected.forEachIndexed { index, marker ->
-                    Text(marker.title, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium,
+                    Text(marker.title, color = mapText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(top = if (index == 0 && selected.size == 1) 0.dp else 6.dp))
-                    if (marker.snippet.isNotBlank()) Text(marker.snippet, color = Color(0xFF9FB0BA), style = MaterialTheme.typography.bodySmall)
+                    if (marker.snippet.isNotBlank()) Text(marker.snippet, color = mapMuted, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -553,7 +564,7 @@ internal fun OsmTileMap(
     }
 }
 
-private fun DrawScope.drawTiles(camera: MapCameraState, source: MapTileSource, tileSize: Float) {
+private fun DrawScope.drawTiles(camera: MapCameraState, source: MapTileSource, tileSize: Float, gridColor: Color) {
     val width = size.width.toInt()
     val height = size.height.toInt()
     val world = camera.worldSizePx(tileSize)
@@ -587,7 +598,7 @@ private fun DrawScope.drawTiles(camera: MapCameraState, source: MapTileSource, t
             break
         }
         if (!drewFallback) {
-            drawRect(MapGridLine, topLeft = Offset(left.toFloat(), top.toFloat()), size = Size(dstSize.width.toFloat(), dstSize.height.toFloat()), style = Stroke(1f))
+            drawRect(gridColor, topLeft = Offset(left.toFloat(), top.toFloat()), size = Size(dstSize.width.toFloat(), dstSize.height.toFloat()), style = Stroke(1f))
         }
     }
 }

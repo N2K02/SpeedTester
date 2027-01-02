@@ -1,6 +1,9 @@
 package com.speedtester.app
 
 import android.Manifest
+import dev.n2k02.theme.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -48,14 +51,20 @@ internal fun readSpeedPermissions(context: Context): SpeedPermissionStatus =
 
 @Composable
 private fun PermissionStatusRow(label: String, granted: Boolean, explanation: String) {
-    ListItem(
-        headlineContent = { Text(label) },
-        supportingContent = { Text(explanation) },
-        trailingContent = { Text(if (granted) "Granted" else "Required",
-            color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
+    N2K02SettingsRow(
+        title = label, subtitle = explanation, showChevron = false,
+        icon = when (label) {
+            "Precise location", "Approximate location", "Device Location" -> Icons.Default.LocationOn
+            "Phone state" -> Icons.Default.Phone
+            "Wi-Fi state", "Local network" -> Icons.Default.Wifi
+            else -> Icons.Default.NetworkCheck
+        },
+        trailing = { N2K02DashboardStatusChip(if (granted) "Granted" else "Required",
+            if (granted) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN, compact = true) },
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SpeedTesterPermissionsScreen(context: Context, modifier: Modifier = Modifier) {
     var revision by remember { mutableIntStateOf(0) }
@@ -71,47 +80,42 @@ internal fun SpeedTesterPermissionsScreen(context: Context, modifier: Modifier =
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Permission status", style = MaterialTheme.typography.titleLarge)
         Text("Internet access is required for speed tests. Precise location and enabled device Location are used for Wi-Fi SSID, BSSID and nearby network scans.",
-            style = MaterialTheme.typography.bodyMedium)
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                PermissionStatusRow("Precise location", status.precise, "Identify the connected access point and scan nearby Wi-Fi.")
-                PermissionStatusRow("Approximate location", status.approximate, "Companion permission required by Android.")
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { request.launch(arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    )) }, enabled = !status.precise) { Text("Grant access") }
-                    OutlinedButton(onClick = { openAndroidSettings(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:${context.packageName}")
-                    ) }) { Text("App settings") }
-                }
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        N2K02SettingsGroup(title = "Location access") {
+            PermissionStatusRow("Precise location", status.precise, "Identify the connected access point and scan nearby Wi-Fi.")
+            N2K02SettingsDivider()
+            PermissionStatusRow("Approximate location", status.approximate, "Companion permission required by Android.")
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { request.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION)) }, enabled = !status.precise,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Grant access") }
+                OutlinedButton(onClick = { openAndroidSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}")) },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("App settings") }
             }
+            N2K02SettingsDivider()
+            PermissionStatusRow("Device Location", status.locationEnabled, "Enable Android Location to access Wi-Fi scan results.")
+            TextButton(onClick = { openAndroidSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS) },
+                modifier = Modifier.padding(horizontal = 16.dp).heightIn(min = 48.dp)) { Text("Open Location settings") }
         }
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                PermissionStatusRow("Device Location", status.locationEnabled, "Enable Android Location to access Wi-Fi scan results.")
-                TextButton(onClick = { openAndroidSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS) },
-                    modifier = Modifier.padding(horizontal = 16.dp)) { Text("Open Location settings") }
+        N2K02SettingsGroup(title = "Network access") {
+            PermissionStatusRow("Phone state", status.phoneState, "Allow cellular network technology and signal details.")
+            Button(onClick = { request.launch(arrayOf(Manifest.permission.READ_PHONE_STATE)) }, enabled = !status.phoneState,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp)) { Text("Grant phone access") }
+            if (LocalNetworkAccess.exists()) {
+                N2K02SettingsDivider()
+                PermissionStatusRow("Local network", status.localNetwork, "Check whether your router answers in a quality test.")
+                Button(onClick = { request.launch(arrayOf(LocalNetworkAccess.PERMISSION)) }, enabled = !status.localNetwork,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp)) { Text("Allow local network") }
             }
-        }
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                PermissionStatusRow("Phone state", status.phoneState, "Allow cellular network technology and signal details.")
-                Button(onClick = { request.launch(arrayOf(Manifest.permission.READ_PHONE_STATE)) }, enabled = !status.phoneState,
-                    modifier = Modifier.padding(horizontal = 16.dp)) { Text("Grant phone access") }
-                if (LocalNetworkAccess.exists()) {
-                    PermissionStatusRow("Local network", status.localNetwork, "Check whether your router answers in a quality test.")
-                    Button(onClick = { request.launch(arrayOf(LocalNetworkAccess.PERMISSION)) }, enabled = !status.localNetwork,
-                        modifier = Modifier.padding(horizontal = 16.dp)) { Text("Allow local network") }
-                }
-                PermissionStatusRow("Wi-Fi state", status.wifiState, "Read Wi-Fi connection and signal information.")
-                PermissionStatusRow("Network state", status.networkState, "Detect connection changes during tests.")
-                PermissionStatusRow("Internet", status.internet, "Download and upload to selected test servers.")
-            }
+            N2K02SettingsDivider()
+            PermissionStatusRow("Wi-Fi state", status.wifiState, "Read Wi-Fi connection and signal information.")
+            N2K02SettingsDivider()
+            PermissionStatusRow("Network state", status.networkState, "Detect connection changes during tests.")
+            N2K02SettingsDivider()
+            PermissionStatusRow("Internet", status.internet, "Download and upload to selected test servers.")
         }
         Text(if (status.wifiIdentityAvailable)
             "Wi-Fi identity access is ready. Network details refresh automatically on Home."

@@ -58,6 +58,30 @@ class WifiChannelAnalysisTest {
         assertEquals(1, WifiChannelAnalysis.forBand(WifiBand.FIVE, points).size)
         assertNull(WifiChannelAnalysis.recommended(WifiBand.FIVE, listOf(ap(2412))))
     }
+    @Test fun nativeOrderMatchesManagedIncludingStableTiesAndInvalidChannels(){
+        val required=System.getenv("SPEEDTESTER_NATIVE_TEST_LIB_DIR")!=null
+        val rng=kotlin.random.Random(184)
+        val frequencies=listOf(0,2400,2412,2437,2484,2500,4900,5000,5180,5924,5925,5935,5955,7115,7125)
+        repeat(500){round->
+            val points=List(if(round==499)1024 else round%93){i->
+                ap(frequencies[rng.nextInt(frequencies.size)],listOf(-20,-50,-80,Int.MIN_VALUE,Int.MAX_VALUE)[rng.nextInt(5)])
+                    .copy(ssid="Fixture $i")
+            }
+            for(band in WifiBand.entries){
+                val expected=WifiChannelAnalysis.forBandManaged(band,points)
+                val actual=NativeThroughput.wifiOrder(band,points)
+                if(required)assertNotNull(actual)
+                if(actual!=null)assertEquals(expected,actual)
+                assertEquals(expected,WifiChannelAnalysis.forBand(band,points))
+            }
+        }
+        val p=listOf(ap(2412,-30),ap(2437,-30),ap(5180,-10))
+        assertNull(NativeThroughput.decodeWifiOrder(WifiBand.TWO_FOUR,p,intArrayOf(1,0)))
+        assertNull(NativeThroughput.decodeWifiOrder(WifiBand.TWO_FOUR,p,intArrayOf(0,0)))
+        assertNull(NativeThroughput.decodeWifiOrder(WifiBand.TWO_FOUR,p,intArrayOf(0)))
+        assertNull(NativeThroughput.decodeWifiOrder(WifiBand.TWO_FOUR,p,intArrayOf(0,2)))
+        assertNull(NativeThroughput.wifiOrder(WifiBand.FIVE,List(1025){ap(5180)}))
+    }
     @Test fun securityIdentifiesCommonStandards() {
         assertEquals("WPA3", WifiChannelAnalysis.securityFor("[RSN-SAE-CCMP]"))
         assertEquals("WPA2", WifiChannelAnalysis.securityFor("[WPA2-PSK-CCMP]"))

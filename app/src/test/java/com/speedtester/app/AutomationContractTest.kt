@@ -17,7 +17,10 @@ class AutomationContractTest {
     }
 
     @Test fun mobileDataIsNeverUsedWithoutAskingFirst() {
-        assertTrue(main.contains("if (automation.askOnMetered && isMetered(context)) { askMobileData = true }"))
+        assertTrue(main.contains("if (automation.askOnMetered && isMetered(context))"))
+        assertTrue(main.contains("consentTicket = SpeedUpdateAdmission.shared.begin(\"mobile-consent\")"))
+        assertTrue(main.contains("if (consentTicket != null) askMobileData = true"))
+        assertTrue(main.contains("startTest()\n                consentTicket?.close()"))
         assertTrue(main.contains("automation.testOnOpen && onWifi && !isMetered(context)"))
     }
 

@@ -14,8 +14,9 @@ internal object LiveUpdater {
     private lateinit var app: Context
     private var instance: UpdaterController? = null
     val experimentalEnabled = MutableStateFlow(false)
-    val installGuard = UpdateInstallGuard { true }
+    val installGuard = UpdateInstallGuard { SpeedUpdateAdmission.shared.mayInstallManually() }
 
+    @Synchronized
     fun init(context: Context) {
         app = context.applicationContext
         if (instance != null) return

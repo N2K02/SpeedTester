@@ -10,6 +10,25 @@ internal object StreamScaling {
     const val GROWTH_THRESHOLD = 0.10
     const val PLATEAU_INTERVALS = 2
 
+    data class Plan(val added: Int, val replacements: Int, val plateau: Int, val settled: Boolean, val usedRust: Boolean)
+
+    /** One small native batch per ramp interval; fall back unchanged on linkage or invalid input. */
+    fun plan(target: Int, elapsedMs: Long, previous: Double?, latest: Double, upload: Boolean,
+             active: Int, launched: Int, maxLaunches: Int, plateau: Int): Plan =
+        NativeThroughput.adaptivePlan(target, elapsedMs, previous, latest, upload, active, launched, maxLaunches, plateau)
+            ?: planKotlin(target, elapsedMs, previous, latest, upload, active, launched, maxLaunches, plateau)
+
+    internal fun planKotlin(target: Int, elapsedMs: Long, previous: Double?, latest: Double, upload: Boolean,
+                            active: Int, launched: Int, maxLaunches: Int, plateau: Int): Plan {
+        val add = streamsToAdd(target, elapsedMs, previous, latest, upload)
+        val replacements = if (elapsedMs < SCALING_DEADLINE_MS)
+            MeasurementReliability.replacementCount(active, target + add, launched, maxLaunches)
+            else 0
+        val nextPlateau = if (replacements == 0 && latest > 0.0) plateau + 1 else 0
+        return Plan(add, replacements, nextPlateau,
+            replacements == 0 && settled(target + add, elapsedMs, latest, add, nextPlateau), usedRust = false)
+    }
+
     fun streamsToAdd(currentStreams: Int, elapsedMs: Long, previousMbps: Double?, latestMbps: Double,
                      upload: Boolean = false): Int {
         if (currentStreams >= MAX || elapsedMs >= SCALING_DEADLINE_MS) return 0

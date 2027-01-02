@@ -1,13 +1,30 @@
 package com.speedtester.app
 
 /** Rolling rate for the live needle, based on bytes moved during this transfer phase. */
-internal class GaugeTransferRate(startedAtNanos: Long, private val windowNanos: Long = 750_000_000L) {
+internal class GaugeTransferRate(startedAtNanos: Long, private val windowNanos: Long = 750_000_000L, allowNative: Boolean = true) {
     init { require(windowNanos > 0L) }
     private data class Reading(val nanos: Long, val bytes: Long)
 
     private val readings = ArrayDeque<Reading>().apply { addLast(Reading(startedAtNanos, 0L)) }
 
-    fun sample(nowNanos: Long, totalBytes: Long): Float {
+    private val nativeState = if (allowNative) LongArray(129).also { it[0]=1;it[1]=startedAtNanos } else null
+    private var nativeEnabled = allowNative
+    var usedRust = false
+        private set
+
+    fun sample(nowNanos: Long,totalBytes: Long): Float {
+        val state = nativeState
+        if (nativeEnabled && state != null) {
+            NativeThroughput.gauge(state,nowNanos,totalBytes,windowNanos)?.let { usedRust=true;return it }
+            // Rehydrate the exact previous samples on rejected/absent native execution.
+            readings.clear()
+            for(i in 0 until state[0].toInt()) readings.addLast(Reading(state[1+2*i],state[2+2*i]))
+            nativeEnabled=false
+        }
+        usedRust=false
+        return sampleManaged(nowNanos,totalBytes)
+    }
+    private fun sampleManaged(nowNanos: Long, totalBytes: Long): Float {
         val previous = readings.last()
         if (nowNanos - previous.nanos > 0L) {
             readings.addLast(Reading(nowNanos, totalBytes.coerceAtLeast(previous.bytes)))

@@ -11,6 +11,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,18 +30,20 @@ internal object SpeedRatePresentation {
         else String.format(Locale.US, "%.1f", mbps)
 }
 
-private val downloadTint = Color(0xFF29DCEB)
-private val uploadTint = Color(0xFFAF82F7)
+private val downloadTint = Color(0xFF8CBAC4)
+private val uploadTint = Color(0xFFB3A0D1)
 
 @Composable
 private fun RateCard(
     label: String, value: Double?, icon: ImageVector, tint: Color, modifier: Modifier = Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val light = scheme.surface.luminance() > 0.5f
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.25f)),
-        colors = CardDefaults.cardColors(containerColor = tint.copy(alpha = 0.07f))
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, if (light) tint.copy(alpha = 0.25f) else scheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = if (light) tint.copy(alpha = 0.07f) else scheme.surfaceContainerHigh)
     ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
@@ -49,25 +53,31 @@ private fun RateCard(
                 Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(23.dp))
                 Spacer(Modifier.width(7.dp))
                 Text(label, style = MaterialTheme.typography.labelLarge,
-                    color = tint, fontWeight = FontWeight.SemiBold)
+                    color = if (light) tint else scheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
             }
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(SpeedRatePresentation.format(value),
-                    style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-                Spacer(Modifier.width(5.dp))
-                Text("Mbps", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp))
-            }
+            Text(SpeedRatePresentation.format(value),
+                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface)
+            Text("Mbps", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
 internal fun SpeedRateCards(download: Double?, upload: Double?, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        RateCard("Download", download, Icons.Default.ArrowDownward, downloadTint, Modifier.weight(1f))
-        RateCard("Upload", upload, Icons.Default.ArrowUpward, uploadTint, Modifier.weight(1f))
+    val light = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val downColor = if (light) Color(0xFF006874) else downloadTint
+    val upColor = if (light) Color(0xFF5B3BA6) else uploadTint
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        if (useSingleDashboardColumn(maxWidth.value, LocalDensity.current.fontScale)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RateCard("Download", download, Icons.Default.ArrowDownward, downColor, Modifier.fillMaxWidth())
+                RateCard("Upload", upload, Icons.Default.ArrowUpward, upColor, Modifier.fillMaxWidth())
+            }
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            RateCard("Download", download, Icons.Default.ArrowDownward, downColor, Modifier.weight(1f))
+            RateCard("Upload", upload, Icons.Default.ArrowUpward, upColor, Modifier.weight(1f))
+        }
     }
 }

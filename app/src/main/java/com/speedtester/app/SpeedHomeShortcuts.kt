@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -19,6 +20,8 @@ internal fun HomeShortcut(
     icon: ImageVector, title: String, subtitle: String, accent: Color,
     onClick: () -> Unit, modifier: Modifier = Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val light = scheme.surface.luminance() > 0.5f
     Card(
         onClick = onClick,
         modifier = modifier.heightIn(min = 100.dp),
@@ -27,12 +30,12 @@ internal fun HomeShortcut(
     ) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(
-                color = accent.copy(alpha = 0.17f),
+                color = if (light) scheme.primaryContainer else scheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, null, tint = accent, modifier = Modifier.size(23.dp))
+                    Icon(icon, null, tint = if (light) scheme.onPrimaryContainer else accent, modifier = Modifier.size(23.dp))
                 }
             }
             Spacer(Modifier.width(9.dp))

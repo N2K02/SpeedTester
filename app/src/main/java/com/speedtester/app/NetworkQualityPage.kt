@@ -1,6 +1,9 @@
 package com.speedtester.app
 
 import android.content.Context
+import dev.n2k02.theme.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.platform.LocalDensity
 import android.net.ConnectivityManager
 import android.net.Network
 import androidx.lifecycle.Lifecycle
@@ -13,8 +16,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +55,7 @@ import java.util.Locale
 
 /** A single, manual-only test page. Leaving the page disposes the scope and stops the test. */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
@@ -136,8 +140,12 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
             job?.cancel()
         }
     }
-    val startTest: () -> Unit = {
+    val startTest: () -> Unit = start@{
         if (!running) {
+            val admission = SpeedUpdateAdmission.shared.begin("quality") ?: run {
+                failure = SpeedUpdateAdmission.WAIT_MESSAGE
+                return@start
+            }
             // Set the flag before dispatching the coroutine so two fast taps cannot start parallel probes.
             running = true
             progress = 0f
@@ -188,7 +196,7 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
                     running = false
                     job = null
                 }
-            }
+            }.also { it.invokeOnCompletion { admission.close() } }
         }
     }
     val cancelTest: () -> Unit = {
@@ -240,7 +248,8 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
             item {
                 Surface(
                     color = QualitySurface,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, QualityLine),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -248,7 +257,7 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Wifi, null, tint = QualityBlue, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Network info", color = Color.White,
+                            Text("Network info", color = MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f))
                             QualityPill(
@@ -268,20 +277,21 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
             }
             item {
                 Surface(
-                    color = QualitySurface, shape = RoundedCornerShape(18.dp),
+                    color = QualitySurface, shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, QualityLine),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Test profile", style = MaterialTheme.typography.titleSmall,
-                                color = Color.White, modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f),
                                 fontWeight = FontWeight.SemiBold)
                             QualityPill(
                                 text = if (running) "Testing" else "Manual only",
                                 tint = if (running) QualityViolet else QualityBlue
                             )
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             QualityProfile.entries.forEach { option ->
                                 FilterChip(
                                     selected = profile == option,
@@ -290,19 +300,19 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
                                         preferences.edit().putString("network_quality_profile", option.name).apply()
                                     },
                                     enabled = !running,
-                                    modifier = Modifier.weight(1f).height(39.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                     label = {
                                         Text(option.name.lowercase().replaceFirstChar { it.uppercase() },
-                                            maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                                            style = MaterialTheme.typography.labelSmall)
                                     },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = QualityViolet.copy(alpha = .25f),
-                                        selectedLabelColor = Color.White,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                         containerColor = QualitySurfaceRaised,
                                         labelColor = QualityMuted
                                     ),
                                     border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
+                                        enabled = !running,
                                         selected = profile == option,
                                         selectedBorderColor = QualityViolet,
                                         borderColor = QualityLine
@@ -317,26 +327,17 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
             }
             item {
                 Surface(
-                    color = QualitySurface, shape = RoundedCornerShape(18.dp),
+                    color = QualitySurface, shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, QualityLine),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Real-world diagnostics", color = Color.White,
-                                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text("Real UHD playback · ICMP hops · UDP · receiver ACK · app traffic",
-                                    color = QualityMuted, style = MaterialTheme.typography.labelSmall)
-                            }
-                            Switch(
-                                checked = realEnabled,
-                                onCheckedChange = {
-                                    realEnabled = it
-                                    preferences.edit().putBoolean("network_quality_real_enabled", it).apply()
-                                },
-                                enabled = !running
-                            )
-                        }
+                        N2K02SettingsToggleRow(title = "Real-world diagnostics", icon = Icons.Default.NetworkCheck,
+                            subtitle = "Real UHD playback · ICMP hops · UDP · receiver ACK · app traffic",
+                            checked = realEnabled, enabled = !running, onCheckedChange = {
+                                realEnabled = it
+                                preferences.edit().putBoolean("network_quality_real_enabled", it).apply()
+                            })
                         if (realEnabled) {
                             QualityPill("4K: max 24 MiB · max 15s · opt-in", QualityAmber)
                             Text(
@@ -387,10 +388,11 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
                 }
             }
             if (report?.realTests?.isNotEmpty() == true) item {
-                Surface(color = QualitySurface, shape = RoundedCornerShape(18.dp),
+                Surface(color = QualitySurface, shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, QualityLine),
                     modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Text("REAL-WORLD RESULTS", color = Color.White,
+                        Text("REAL-WORLD RESULTS", color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         report!!.realTests.forEach { result ->
                             val tint = when (result.state) {
@@ -401,7 +403,7 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(result.title, color = Color.White,
+                                    Text(result.title, color = MaterialTheme.colorScheme.onSurface,
                                         style = MaterialTheme.typography.labelMedium,
                                         modifier = Modifier.weight(1f))
                                     QualityPill(result.state.name.replace('_', ' '), tint)
@@ -419,13 +421,14 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
             }
             if (report != null) item {
                 Surface(
-                    color = QualitySurface, shape = RoundedCornerShape(18.dp),
+                    color = QualitySurface, shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, QualityLine),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Scenario diagnostics", style = MaterialTheme.typography.titleSmall,
-                                color = Color.White, fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f))
                             TextButton(onClick = { expandedDiagnostics = !expandedDiagnostics },
                                 contentPadding = PaddingValues(horizontal = 6.dp)) {
@@ -451,12 +454,12 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
                 }
             }
             if (failure != null && !running) item {
-                Surface(color = QualityRed.copy(alpha = .13f), shape = RoundedCornerShape(14.dp),
+                Surface(color = if (QualitySurface.luminance() > 0.5f) QualityRed.copy(alpha = .13f) else QualitySurfaceRaised, shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.ErrorOutline, null, tint = QualityRed, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(failure!!, color = QualityRed, style = MaterialTheme.typography.bodySmall)
+                        Text(failure!!, color = if (QualitySurface.luminance() > 0.5f) QualityRed else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -493,10 +496,10 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
                 }
                 Button(
                     onClick = { if (running) cancelTest() else startTest() },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (running) QualitySurfaceRaised else QualityViolet,
-                        contentColor = Color.White
+                        containerColor = if (running) QualitySurfaceRaised else MaterialTheme.colorScheme.primary,
+                        contentColor = if (running) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary
                     ),
                     shape = RoundedCornerShape(17.dp)
                 ) {
@@ -511,34 +514,28 @@ fun NetworkQualityPage(context: Context, modifier: Modifier = Modifier) {
     }
 }
 
-private val QualitySurface = Color(0xFF14223B)
-private val QualitySurfaceRaised = Color(0xFF253453)
-private val QualityLine = Color(0xFF405071)
-private val QualityMuted = Color(0xFFB7C4DF)
-private val QualityGreen = Color(0xFF3EF3A2)
-private val QualityAmber = Color(0xFFFFD36B)
-private val QualityRed = Color(0xFFFF707C)
-private val QualityViolet = Color(0xFF7254EF)
-private val QualityVioletLight = Color(0xFFC0B5FF)
-private val QualityBlue = Color(0xFF6EDBFF)
-private val QualityCyan = Color(0xFF54EEE4)
+private val QualitySurface: Color @Composable get() = MaterialTheme.colorScheme.surfaceContainerLow
+private val QualitySurfaceRaised: Color @Composable get() = MaterialTheme.colorScheme.surfaceContainerHigh
+private val QualityLine: Color @Composable get() = MaterialTheme.colorScheme.outlineVariant
+private val QualityMuted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+private val QualityGreen: Color @Composable get() = N2K02DashboardTone.GOOD.colorsFor(QualitySurface).surfaceInk
+private val QualityAmber: Color @Composable get() = N2K02DashboardTone.WARN.colorsFor(QualitySurface).surfaceInk
+private val QualityRed: Color @Composable get() = N2K02DashboardTone.ERROR.colorsFor(QualitySurface).surfaceInk
+private val QualityViolet: Color @Composable get() = N2K02DashboardTone.INFO.colorsFor(QualitySurface).surfaceInk
+private val QualityVioletLight: Color @Composable get() = QualityViolet
+private val QualityBlue: Color @Composable get() = QualityViolet
+private val QualityCyan: Color @Composable get() = QualityViolet
 
 @Composable
 private fun QualityPill(text: String, tint: Color, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        color = tint.copy(alpha = .16f),
-        shape = RoundedCornerShape(40.dp)
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            color = tint,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
+    val tone = when (tint) {
+        QualityGreen -> N2K02DashboardTone.GOOD
+        QualityAmber -> N2K02DashboardTone.WARN
+        QualityRed -> N2K02DashboardTone.ERROR
+        QualityMuted -> N2K02DashboardTone.NEUTRAL
+        else -> N2K02DashboardTone.INFO
     }
+    N2K02DashboardStatusChip(text, tone, modifier = modifier, compact = true)
 }
 
 @Composable
@@ -556,16 +553,7 @@ private fun QualityHeroCard(
         score >= 40 -> QualityAmber
         else -> QualityRed
     }
-    Box(
-        modifier = Modifier.fillMaxWidth()
-            .background(
-                brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF08566A), Color(0xFF0F394A), Color(0xFF093D39))
-                ),
-                shape = RoundedCornerShape(21.dp)
-            )
-            .padding(15.dp)
-    ) {
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -573,21 +561,21 @@ private fun QualityHeroCard(
                     CircularProgressIndicator(
                         progress = { if (running) progress else (score ?: 0) / 100f },
                         color = ratingColor,
-                        trackColor = Color.White.copy(alpha = .18f),
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                         strokeWidth = 9.dp,
                         modifier = Modifier.fillMaxSize()
                     )
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         Text(if (score == null) "—" else "$score",
-                            color = Color.White, fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.headlineLarge)
                         Text(if (score == null) "NOT RATED" else "/ 100",
                             color = QualityMuted, style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("Network Quality", color = Color.White,
+                    Text("Connection score", color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
                     QualityPill(
                         when {
@@ -602,11 +590,10 @@ private fun QualityHeroCard(
                         report == null -> "Run a test to assess connection responsiveness"
                         score == null -> "No sufficient HTTPS data to assign a score"
                         else -> "TCP + HTTPS responsiveness estimate"
-                    }, color = QualityMuted, style = MaterialTheme.typography.bodySmall,
-                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }, color = QualityMuted, style = MaterialTheme.typography.bodySmall)
                     Text(access.transport + (access.frequencyMhz?.let {
                         " · " + QualityReportLogic.wifiBand(it)
-                    } ?: ""), color = Color.White.copy(alpha = .85f),
+                    } ?: ""), color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall)
                 }
             }
@@ -626,6 +613,7 @@ private fun QualityHeroCard(
     }
 }
 
+@Composable
 private fun pathTint(state: QualityPathState): Color = when (state) {
     QualityPathState.SUCCESS -> QualityGreen
     QualityPathState.FAILED -> QualityRed
@@ -636,14 +624,14 @@ private fun pathTint(state: QualityPathState): Color = when (state) {
 
 @Composable
 private fun QualityNetworkPathCard(path: List<QualityPathNode>, running: Boolean) {
-    Surface(color = QualitySurface, shape = RoundedCornerShape(20.dp),
+    Surface(color = QualitySurface, shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, QualityLine),
         modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.NetworkCheck, null, modifier = Modifier.size(19.dp), tint = QualityBlue)
                 Spacer(Modifier.width(7.dp))
-                Text("Network path", color = Color.White,
+                Text("Network path", color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f))
                 QualityPill(
@@ -652,7 +640,17 @@ private fun QualityNetworkPathCard(path: List<QualityPathNode>, running: Boolean
                     tint = pathTint(path.last().state)
                 )
             }
-            Box(Modifier.fillMaxWidth().height(83.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val compactPath = qualityPathAsRows(maxWidth.value, LocalDensity.current.fontScale)
+            if (compactPath) {
+                // The same measured labels/status remain readable without truncating the diagram.
+                path.forEach { node ->
+                    N2K02SettingsRow(title = node.title, subtitle = node.detail, showChevron = false,
+                        trailing = { QualityPill(node.state.name.replace('_', ' '), pathTint(node.state)) })
+                }
+            } else Box(Modifier.fillMaxWidth().height(83.dp)) {
+                val pathColors = path.map { pathTint(it.state) }
+                val line = QualityLine
                 Canvas(Modifier.fillMaxWidth().height(40.dp)) {
                     val count = path.size
                     val first = size.width / count / 2f
@@ -663,10 +661,10 @@ private fun QualityNetworkPathCard(path: List<QualityPathNode>, running: Boolean
                         val from = path[index]
                         val to = path[index + 1]
                         val tint = when {
-                            to.state == QualityPathState.FAILED -> QualityRed
-                            to.state == QualityPathState.TESTING -> QualityVioletLight
-                            from.state == QualityPathState.SUCCESS && to.state == QualityPathState.SUCCESS -> QualityGreen
-                            else -> QualityLine
+                            to.state == QualityPathState.FAILED -> pathColors[index + 1]
+                            to.state == QualityPathState.TESTING -> pathColors[index + 1]
+                            from.state == QualityPathState.SUCCESS && to.state == QualityPathState.SUCCESS -> pathColors[index]
+                            else -> line
                         }
                         drawLine(color = tint,
                             start = Offset(first + index * dx + circleEdge, y),
@@ -690,7 +688,7 @@ private fun QualityNetworkPathCard(path: List<QualityPathNode>, running: Boolean
                                             else -> Icons.Default.Cloud
                                         },
                                         contentDescription = null, modifier = Modifier.size(21.dp),
-                                        tint = Color.White
+                                        tint = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                                 Box(Modifier.align(Alignment.BottomEnd).size(16.dp).background(
@@ -709,7 +707,7 @@ private fun QualityNetworkPathCard(path: List<QualityPathNode>, running: Boolean
                                 }
                             }
                             Text(node.title, style = MaterialTheme.typography.labelSmall,
-                                color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(node.detail, style = MaterialTheme.typography.labelSmall,
                                 color = pathTint(node.state),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -717,7 +715,8 @@ private fun QualityNetworkPathCard(path: List<QualityPathNode>, running: Boolean
                     }
                 }
             }
-            Text("Green: observed · Red: failed · Purple: testing · Amber: not probed",
+            }
+            Text("Green: observed · Red: failed · Blue: testing · Amber: not probed",
                 color = QualityMuted, style = MaterialTheme.typography.labelSmall)
         }
     }
@@ -735,17 +734,21 @@ private fun QualityServiceCard(
         Triple("Gaming", Icons.Default.SportsEsports, QualityAmber),
         Triple("WhatsApp", Icons.Default.Chat, QualityCyan)
     )
-    Surface(color = QualitySurface, shape = RoundedCornerShape(20.dp),
+    Surface(color = QualitySurface, shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, QualityLine),
         modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Test scenarios", style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold, color = Color.White,
+                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f))
                 QualityPill("HTTPS endpoints", QualityBlue)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                services.forEach { (name, icon, tint) ->
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columns = qualityServiceColumns(maxWidth.value, LocalDensity.current.fontScale)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    services.chunked(columns).forEach { group ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            group.forEach { (name, icon, tint) ->
                     val endpoint = endpoints.firstOrNull { it.service == name }
                     val testing = running && stage.startsWith(name)
                     val text = when {
@@ -762,27 +765,30 @@ private fun QualityServiceCard(
                         testing -> QualityVioletLight
                         else -> QualityMuted
                     }
+                    val light = QualitySurface.luminance() > 0.5f
                     Surface(
-                        color = tint.copy(alpha = .12f), shape = RoundedCornerShape(13.dp),
+                        color = if (light) tint.copy(alpha = .12f) else QualitySurfaceRaised, shape = RoundedCornerShape(13.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Column(Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(icon, contentDescription = null, tint = tint,
+                            Icon(icon, contentDescription = null, tint = if (light) tint else QualityMuted,
                                 modifier = Modifier.size(22.dp))
                             Text(if (name == "WhatsApp") "Chat" else name,
-                                color = Color.White, style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
+                                color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold)
                             Text(endpoint?.latencyMs?.let { "$it ms" } ?: "—",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold, color = Color.White)
+                                fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                             QualityPill(text, stateColor)
                         }
                     }
                 }
             }
+                        }
+                    }
+                }
             Text("Website reachability only; not actual video playback, gameplay or message delivery.",
                 color = QualityMuted, style = MaterialTheme.typography.labelSmall)
         }
@@ -791,31 +797,12 @@ private fun QualityServiceCard(
 
 @Composable
 private fun QualityMeasurementStrip(report: QualityReport?) {
-    val metrics = listOf(
-        Triple("TCP", report?.tcp?.latencyMs?.let { "$it ms" } ?: "—", QualityBlue),
-        Triple("Variation", report?.tcp?.jitterMs?.let {
-            "%.1f ms".format(Locale.US, it)
-        } ?: "—", QualityVioletLight),
-        Triple("DNS", report?.dnsLookupMs?.let { "$it ms" } ?: "—", QualityCyan),
-        Triple("TLS", report?.tlsHandshakeMs?.let { "$it ms" } ?: "—", QualityAmber)
-    )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        metrics.forEach { (label, value, tint) ->
-            Surface(
-                color = QualitySurface, shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Column(Modifier.padding(horizontal = 5.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(label, style = MaterialTheme.typography.labelSmall, color = tint,
-                        maxLines = 1)
-                    Text(value, style = MaterialTheme.typography.titleSmall, color = Color.White,
-                        fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-            }
-        }
-    }
+    N2K02DashboardMetricGrid(listOf(
+        N2K02DashboardMetricItem("TCP", report?.tcp?.latencyMs?.let { "$it ms" } ?: "—"),
+        N2K02DashboardMetricItem("Variation", report?.tcp?.jitterMs?.let { "%.1f ms".format(Locale.US, it) } ?: "—"),
+        N2K02DashboardMetricItem("DNS", report?.dnsLookupMs?.let { "$it ms" } ?: "—"),
+        N2K02DashboardMetricItem("TLS", report?.tlsHandshakeMs?.let { "$it ms" } ?: "—"),
+    ), preferredColumns = 4, compact = true)
     if (report != null) {
         Spacer(Modifier.height(3.dp))
         Text(
@@ -847,7 +834,7 @@ private fun QualityScenarioRow(scenario: QualityScenarioResult) {
                 else -> Icons.Default.Info
             }, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(scenario.title, color = Color.White, style = MaterialTheme.typography.labelMedium,
+            Text(scenario.title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold)
             Text(scenario.detail, color = QualityMuted, style = MaterialTheme.typography.labelSmall,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)

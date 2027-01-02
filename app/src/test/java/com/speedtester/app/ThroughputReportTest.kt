@@ -82,9 +82,10 @@ class ThroughputReportTest {
     @Test fun engineReportsMeasuredPayloadAndKeepsDiagnosticTrim() {
         val root = listOf(File("app/src/main"), File("src/main")).first { it.isDirectory }
         val engine = File(root, "java/com/speedtester/app/MainActivity.kt").readText()
-        assertTrue(engine.contains("ThroughputReport.trimmedMbps(windowPoints) ?: steady"))
+        assertTrue(engine.contains("report.trimmedMbps ?: steady"))
         assertTrue(engine.contains("val headline = ThroughputReport.payloadRate(steady)"))
-        assertTrue(engine.contains("samples, probeFailures.get(), probeAttempts.get(), steady)"))
+        assertTrue(engine.contains("val latencyMetrics = MeasurementReliability.latency(samples)"))
+        assertTrue(engine.contains("latencyMetrics, probeFailures.get(), probeAttempts.get(), steady)"))
         assertTrue(engine.contains("down.dataMbps, up.dataMbps, down.bytes + up.bytes)"))
     }
 }
