@@ -1,10 +1,10 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-69-run-484 -->
+<!-- Compared with: experimental-pr-69-run-486 -->
 
-- Improved: Rust latency and endpoint-quality median selection avoids sorting all samples.
-- Added: Sorted-reference regression coverage for odd, even and missing probe values.
+- Improved: Shared Rust networking and manual updater now use the latest verified measurement-ledger release.
+- Added: Exact artifact and dependency pin checks retain regression coverage for retired versions.
 
 ## Stable
 <!-- Compared with: v11.0 -->
