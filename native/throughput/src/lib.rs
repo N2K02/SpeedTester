@@ -330,8 +330,8 @@ fn overall_quality(tcp_grade:i32, endpoints:&[i64]) -> Option<i32> {
     }
     if attempts==0 || responses==0 || count==0 {return Some(-2);}
     let reliability=100.0*responses.min(attempts) as f64 / attempts as f64;
-    timings[..count].sort_unstable();
-    let responsiveness=(100.0-(timings[count/2]-100).max(0) as f64 * 0.08).clamp(0.0,100.0);
+    let (_,middle,_)=timings[..count].select_nth_unstable(count/2);
+    let responsiveness=(100.0-(*middle-100).max(0) as f64 * 0.08).clamp(0.0,100.0);
     let score=if tcp_grade < 0 {
         (reliability*0.70+responsiveness*0.30+0.5).clamp(0.0,79.0)
     } else {
@@ -619,7 +619,13 @@ fn latency_metrics(samples: &[i64]) -> Option<[f64;4]> {
         if let Some(p)=previous {variation+=(v-p).abs();}
         previous=Some(v);
     }
-    let median=if n<2 {-1} else {sorted[..n].sort_unstable(); if n%2==1 {sorted[n/2]} else { sorted[n/2-1]+(sorted[n/2]-sorted[n/2-1])/2 }};
+    let median=if n<2 {-1} else {
+        let (lower,middle,_)=sorted[..n].select_nth_unstable(n/2);
+        if n%2==1 {*middle} else {
+            let low=*lower.iter().max()?;
+            low+(*middle-low)/2
+        }
+    };
     let mean=if n==0 {-1} else {sum/n as i64};
     Some([median as f64,mean as f64,if n<2 {0.0} else {variation as f64/(n-1) as f64},n as f64])
 }
@@ -693,6 +699,28 @@ pub extern "C" fn speedtester_upload_policy(kind:i32,previous:i32,nanos:i64,last
 #[cfg(test)]
 mod session_tests {
     use super::*;
+    #[test] fn selected_latency_and_endpoint_medians_match_sorted_reference(){
+        let mut seed=29u64;
+        for n in 0..=256 {
+            let samples:Vec<i64>=(0..n).map(|i|{
+                seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                if i%7==0 {-1} else {((seed>>32)%86_400_001) as i64}
+            }).collect();
+            let mut sorted:Vec<_>=samples.iter().copied().filter(|&x|x>=0).collect();
+            sorted.sort_unstable();
+            let k=sorted.len();
+            let median=if k<2 {-1} else if k%2==1 {sorted[k/2]} else {sorted[k/2-1]+(sorted[k/2]-sorted[k/2-1])/2};
+            assert_eq!(latency_metrics(&samples).unwrap()[0],median as f64);
+        }
+        for n in 1..=MAX_QUALITY {
+            let mut timings:Vec<i64>=(0..n).map(|i| ((i*7919)%9999) as i64).collect();
+            let endpoints:Vec<i64>=timings.iter().flat_map(|&t|[1,1,t]).collect();
+            timings.sort_unstable();
+            let responsiveness=(100.0-(timings[n/2]-100).max(0) as f64*0.08).clamp(0.0,100.0);
+            let expected=(80.0*0.60+100.0*0.25+responsiveness*0.15+0.5).clamp(0.0,100.0) as i32;
+            assert_eq!(overall_quality(80,&endpoints),Some(expected));
+        }
+    }
     #[test] fn latency_missing_and_even_median(){
         assert_eq!(latency_metrics(&[]),Some([-1.0,-1.0,0.0,0.0]));
         assert_eq!(latency_metrics(&[20,-1,10,40,30]),Some([25.0,25.0,50.0/3.0,4.0]));

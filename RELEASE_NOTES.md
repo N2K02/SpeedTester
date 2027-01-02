@@ -1,10 +1,10 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-69-run-483 -->
+<!-- Compared with: experimental-pr-69-run-484 -->
 
-- Improved: Rust rolling speed gauge validates a proposed sample before compacting retained samples directly, without a second temporary buffer.
-- Added: Regression tests for exact gauge rates, state, clock bounds and rejected samples.
+- Improved: Rust latency and endpoint-quality median selection avoids sorting all samples.
+- Added: Sorted-reference regression coverage for odd, even and missing probe values.
 
 ## Stable
 <!-- Compared with: v11.0 -->
