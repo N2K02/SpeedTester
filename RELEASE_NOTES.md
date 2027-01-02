@@ -1,9 +1,10 @@
 # Release notes
 
 ## Experimental
-<!-- Compared with: experimental-pr-69-run-482 -->
+<!-- Compared with: experimental-pr-69-run-483 -->
 
-- Changed: Verified manual-only updater and hardened full Rust NetworkCore; active speed tests and pending requests still block manual installation.
+- Improved: Rust rolling speed gauge validates a proposed sample before compacting retained samples directly, without a second temporary buffer.
+- Added: Regression tests for exact gauge rates, state, clock bounds and rejected samples.
 
 ## Stable
 <!-- Compared with: v11.0 -->

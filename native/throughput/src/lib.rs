@@ -639,28 +639,35 @@ fn gauge_update(state:&mut [i64],now:i64,total:i64,window:i64)->Option<f32>{
     for i in 0..n {
         if state[2+2*i]<0 || i>0 && (state[1+2*i].checked_sub(state[1+2*(i-1)])?<=0 || state[2+2*i]<state[2+2*(i-1)]) {return None;}
     }
-    let mut next=n;
-    let mut temp=[0i64;129];temp[..1+2*n].copy_from_slice(&state[..1+2*n]);
-    if now.checked_sub(temp[1+2*(n-1)])?>0 {
-        if n==64{return None;}
-        temp[1+2*n]=now;temp[2+2*n]=total.max(temp[2+2*(n-1)]);next+=1;
-    }
-    let latest=1+2*(next-1);
+    let append=now.checked_sub(state[1+2*(n-1)])?>0;
+    if append && n==64{return None;}
+    let next=n+usize::from(append);
+    let appended_bytes=total.max(state[2+2*(n-1)]);
+    // Treat the proposed sample as a virtual final row. Do not mutate caller
+    // storage until all checked arithmetic and rate validation have succeeded.
+    let timestamp=|i:usize| if append&&i==n {now}else{state[1+2*i]};
+    let amount=|i:usize| if append&&i==n {appended_bytes}else{state[2+2*i]};
+    let latest=next-1;
     let mut start=0;
-    while next-start>2 && temp[latest].checked_sub(temp[1+2*(start+1)])?>=window{start+=1;}
-    let baseline=1+2*start;
-    let elapsed=temp[latest].checked_sub(temp[baseline])?;
-    let moved=temp[latest+1].checked_sub(temp[baseline+1])?;
+    while next-start>2 && timestamp(latest).checked_sub(timestamp(start+1))?>=window{start+=1;}
+    let elapsed=timestamp(latest).checked_sub(timestamp(start))?;
+    let moved=amount(latest).checked_sub(amount(start))?;
     let rate=if elapsed<=0{0.0}else if elapsed<=window{moved as f64*8000.0/elapsed as f64}else{
-        let delta=temp[baseline+2].checked_sub(temp[baseline])?;
+        let delta=timestamp(start+1).checked_sub(timestamp(start))?;
         let expired=(elapsed-window) as f64/delta as f64;
-        (moved as f64-(temp[baseline+3]-temp[baseline+1]) as f64*expired)*8000.0/window as f64
+        (moved as f64-(amount(start+1)-amount(start)) as f64*expired)*8000.0/window as f64
     };
     let r=rate as f32;
     if !r.is_finite()||r<0.0{return None;}
+    // Compact only the retained original rows, then append the validated row.
+    // The caller's trailing unused slots retain exactly their prior contents.
+    if start!=0 {state.copy_within(1+2*start..1+2*n,1);}
     let count=next-start;
+    if append {
+        state[1+2*(count-1)]=now;
+        state[2+2*(count-1)]=appended_bytes;
+    }
     state[0]=count as i64;
-    state[1..1+2*count].copy_from_slice(&temp[baseline..baseline+2*count]);
     Some(r)
 }
 #[no_mangle]
@@ -692,6 +699,62 @@ mod session_tests {
         assert_eq!(latency_metrics(&[8]),Some([-1.0,8.0,0.0,1.0]));
         assert!(latency_metrics(&[-2]).is_none());assert!(latency_metrics(&[i64::MAX]).is_none());
         assert!(latency_metrics(&[1;257]).is_none());
+    }
+    fn gauge_reference(state:&mut [i64],now:i64,total:i64,window:i64)->Option<f32>{
+        if state.len()!=129||window<=0{return None;}
+        let n=usize::try_from(state[0]).ok()?;
+        if !(1..=64).contains(&n){return None;}
+        for i in 0..n {
+            if state[2+2*i]<0 || i>0 && (state[1+2*i].checked_sub(state[1+2*(i-1)])?<=0 || state[2+2*i]<state[2+2*(i-1)]) {return None;}
+        }
+        let mut next=n;
+        let mut temp=[0i64;129];temp[..1+2*n].copy_from_slice(&state[..1+2*n]);
+        if now.checked_sub(temp[1+2*(n-1)])?>0 {
+            if n==64{return None;}
+            temp[1+2*n]=now;temp[2+2*n]=total.max(temp[2+2*(n-1)]);next+=1;
+        }
+        let latest=1+2*(next-1);
+        let mut start=0;
+        while next-start>2 && temp[latest].checked_sub(temp[1+2*(start+1)])?>=window{start+=1;}
+        let baseline=1+2*start;
+        let elapsed=temp[latest].checked_sub(temp[baseline])?;
+        let moved=temp[latest+1].checked_sub(temp[baseline+1])?;
+        let rate=if elapsed<=0{0.0}else if elapsed<=window{moved as f64*8000.0/elapsed as f64}else{
+            let delta=temp[baseline+2].checked_sub(temp[baseline])?;
+            let expired=(elapsed-window) as f64/delta as f64;
+            (moved as f64-(temp[baseline+3]-temp[baseline+1]) as f64*expired)*8000.0/window as f64
+        };
+        let r=rate as f32;
+        if !r.is_finite()||r<0.0{return None;}
+        let count=next-start;
+        state[0]=count as i64;
+        state[1..1+2*count].copy_from_slice(&temp[baseline..baseline+2*count]);
+        Some(r)
+    }
+        #[test] fn gauge_in_place_matches_original_state_and_rate(){
+        let mut seed=7u64;
+        for window in [1,750_000_000, i64::MAX] {
+            let mut a=[-123i64;129];a[0]=1;a[1]=0;a[2]=0;
+            let mut b=a;
+            let mut now=0i64;let mut bytes=0i64;
+            for i in 0..512 {
+                seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                now+=((seed>>32)%100_000_001) as i64;
+                bytes+=((seed>>16)%1_000_000) as i64;
+                let t=if i%31==0{i64::MIN}else if i%11==0{now-300_000_000}else{now};
+                let total=if i%13==0{-1}else{bytes};
+                let before=b;
+                let expected=gauge_reference(&mut a,t,total,window).map(f32::to_bits);
+                let actual=gauge_update(&mut b,t,total,window).map(f32::to_bits);
+                assert_eq!(actual,expected,"window={window} sample={i}");
+                assert_eq!(a,b);
+                if actual.is_none(){assert_eq!(b,before);}
+            }
+        }
+        let mut state=[0i64;129];state[0]=2;state[1]=i64::MIN;state[3]=i64::MAX;
+        let before=state;
+        assert!(gauge_update(&mut state,0,0,1).is_none());
+        assert_eq!(state,before);
     }
     #[test] fn scoring_and_upload_boundaries(){
         let mut s=[0;129];s[0]=1;
